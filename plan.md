@@ -121,7 +121,7 @@ Finish a phase, pass its gate, then start the next.
 | 3.2 | Back up and restore both databases into a separate folder | **Done** `jobfinder/backup.py` |
 | 3.3 | Create a private bot, add token and chat ID to `.env` | **Owner** |
 | 3.4 | Send one approved test alert | **Owner** approves |
-| 3.5 | Run the monitor at login on a Mac | Installer **done** and tested, not left installed. Owner picks the machine |
+| 3.5 | Run the monitor at login on a Mac | Installer **done** and tested. Owner chose not to install it yet (13 Dec) |
 | 3.6 | Tests must not read the owner's private settings | **Done** `tests/conftest.py` |
 | 3.7 | An outside service warns when the monitor stops | Code **done** `jobfinder/outage.py`, off by default. **Owner** adds `JF_OUTAGE_URL` and confirms one warning |
 
@@ -131,8 +131,8 @@ Finish a phase, pass its gate, then start the next.
 | --- | --- | --- |
 | 4.0 | Rehearse with a made-up résumé in an isolated copy. Nothing sent to an employer | **Done** |
 | 4.1 | Add résumé text to `private/priority-master.txt` | **Done**, combined from the owner's own résumé versions. Owner to read it once |
-| 4.2 | Set titles, locations and work start date in Search preferences | **Done**: start date and skills from the résumé, default titles and cities. Owner to confirm |
-| 4.2b | Prepare drafts for the best matches | **Done**: 3 drafts, none approved, none sent |
+| 4.2 | Set titles, locations and work start date in Search preferences | **Done**: start date and skills from the résumé, default titles and cities. Owner confirmed the start date |
+| 4.2b | Prepare drafts for the best matches | **Done**: Parspec is the first choice, still open on 13 Dec. None approved, none sent |
 | 4.3 | Review draft, apply by hand, record it, restart, check the record | **Owner** + Claude |
 
 ## 5. Phase 1 fix: root cause and rollback
@@ -162,7 +162,8 @@ Finish a phase, pass its gate, then start the next.
 | Alert for Hyderabad, Pune, Noida and other Indian cities? | No. The default search is Bengaluru + remote India. Add cities in Search preferences |
 | Which employers after the first five? | Keep the five |
 | Minimum salary? | Not set |
-| Which machine stays awake for the monitor? | Not chosen. A sleeping laptop misses jobs. On a Mac, keep the checkout outside `~/Documents` |
+| Which machine stays awake for the monitor? | Decided 13 Dec: none for now. Phase 5 starts when the owner picks one. On a Mac, keep the checkout outside `~/Documents` |
+| Update `main`? | Decided 13 Dec: no. All work stays on `balaji` |
 
 ## 7. Working rules
 
