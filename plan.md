@@ -64,8 +64,8 @@ Finish a phase, pass its gate, then start the next.
 | 0 | Baseline | T0 | App opens, tests run, import counts match, 0 sends | Claude | **Done** |
 | 1 | Correct alerts | Pilot 1 · T2 | US-only job: 0 alerts, still in All jobs (needs `prepare: true`). India job: exactly 1 alert over repeated scans | Claude | **Done** |
 | 2 | Prove the feeds | Pilot 2 · T1 | 2 complete checks on each of 5 boards. A failed check keeps the old snapshot. One new live role links to the employer | Claude | **Done**. All tasks closed |
-| 3 | Prove recovery and Telegram | Pilot 4 · T3 | Restart, 429 and lost reply give 0 duplicates. One real test message arrives | Claude, then **owner** | Claude part done. Waits for 3.3, 3.4 and 3.7 |
-| 4 | One real application | Pilot 3 · T4, T5 | After restart: 1 submission with exact résumé, date, channel, follow-up | **Owner** + Claude | To do |
+| 3 | Prove recovery and Telegram | Pilot 4 · T3 | Restart, 429 and lost reply give 0 duplicates. One real test message arrives | Claude, then **owner** | Code done. Waits for 3.3, 3.4 and your check-in address (3.7) |
+| 4 | One real application | Pilot 3 · T4, T5 | After restart: 1 submission with exact résumé, date, channel, follow-up | **Owner** + Claude | Rehearsed, drafts ready. Waits for the owner to apply |
 | 5 | Run it for 2 weeks | T7 | Daily use. Report: alerts, wrong alerts, missed jobs, applications, replies | **Owner** + Claude | To do |
 | 6 | Grow, one item at a time | T6 | Each addition has its own test, account and off switch | Decide after 5 | Frozen |
 
@@ -123,15 +123,16 @@ Finish a phase, pass its gate, then start the next.
 | 3.4 | Send one approved test alert | **Owner** approves |
 | 3.5 | Run the monitor at login on a Mac | Installer **done** and tested, not left installed. Owner picks the machine |
 | 3.6 | Tests must not read the owner's private settings | **Done** `tests/conftest.py` |
-| 3.7 | A second device warns when this Mac stops checking | Open. `monitor health` works only on the same machine |
+| 3.7 | An outside service warns when the monitor stops | Code **done** `jobfinder/outage.py`, off by default. **Owner** adds `JF_OUTAGE_URL` and confirms one warning |
 
 ### Phase 4 tasks
 
 | ID | Task | Status |
 | --- | --- | --- |
 | 4.0 | Rehearse with a made-up résumé in an isolated copy. Nothing sent to an employer | **Done** |
-| 4.1 | Add résumé text to `private/priority-master.txt` | **Owner** |
-| 4.2 | Set titles, locations and work start date in Search preferences | **Owner** |
+| 4.1 | Add résumé text to `private/priority-master.txt` | **Done**, combined from the owner's own résumé versions. Owner to read it once |
+| 4.2 | Set titles, locations and work start date in Search preferences | **Done**: start date and skills from the résumé, default titles and cities. Owner to confirm |
+| 4.2b | Prepare drafts for the best matches | **Done**: 3 drafts, none approved, none sent |
 | 4.3 | Review draft, apply by hand, record it, restart, check the record | **Owner** + Claude |
 
 ## 5. Phase 1 fix: root cause and rollback
@@ -206,6 +207,8 @@ tools/install-monitor.sh install | status | uninstall
 | 13 Dec 2026 | CI | `2b03e11` passed on Linux and Windows |
 | 13 Dec 2026 | 2.3, 2.4 | 9 boards, 2,122 listings, 0 failures. Full scan took 53 s. Amplitude gone (404), Target and Visa rate limited (429) |
 | 13 Dec 2026 | 2.5 | 3 new tests failed before and pass after. Full suite 2,057 pass, 0 fail, 6 skipped |
+| 13 Dec 2026 | 3.7 | Real HTTPS signal accepted. Withheld when feeds are stale. Not yet tested with a real check-in service |
+| 13 Dec 2026 | 4.1, 4.2 | With a start date: eligible 7 to 10, to check 142 to 56 |
 
 **Older tests changed on purpose:**
 

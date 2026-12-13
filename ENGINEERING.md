@@ -292,7 +292,7 @@ python -m jobfinder.monitor resolve-change EVENT_ID dismiss
 
 ### 5.3 Operations, privacy and recovery drill
 
-**Monitor now.** Read `python -m jobfinder.monitor status`, `health`, `/monitor`, `/api/brief` and collection receipts. The heartbeat is written roughly every ten seconds. Over 90 seconds is stale. A source is late after two intervals even when the worker is healthy. Separate missing baseline, late source, quota block, parse failure, draft failure and uncertain delivery. For unattended use, configure an independent check outside the host and a second notification path. Test loss of the whole host.
+**Monitor now.** Read `python -m jobfinder.monitor status`, `health`, `/monitor`, `/api/brief` and collection receipts. The heartbeat is written roughly every ten seconds. Over 90 seconds is stale. A source is late after two intervals even when the worker is healthy. Separate missing baseline, late source, quota block, parse failure, draft failure and uncertain delivery. For unattended use, configure an independent check outside the host and a second notification path. `JF_OUTAGE_URL` sends a data-free signal to a check-in service while feeds are current. Test loss of the whole host.
 
 **Recommended measurements.** Log UTC time, run ID, pseudonymous source ID, stage, duration, outcome class, row counts, retry time and queue age. Never log raw provider responses, secrets, mail bodies, applicant text, answers or token-bearing URLs. Track the following by source. Use UTC internally and explicit time zones on screen.
 

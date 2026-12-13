@@ -14,7 +14,7 @@ import time
 from urllib.parse import urlsplit
 
 from . import (alert_policy, config, connector_vault, market, monitor_changes as changes, monitor_delivery, monitor_state as state,
-               priority_prepare, provider_setup_service, watch)
+               outage, priority_prepare, provider_setup_service, watch)
 from .monitor_state import status_report
 from .profile import load_profile
 
@@ -44,6 +44,7 @@ class Settings:
     change_alerts: bool = False
     collection: bool = False
     applications: bool = False
+    outage: bool = False
 
 
 def telegram_ready():
@@ -104,7 +105,7 @@ def settings_from_options(directory, options, *, preview=False):
         raise ValueError("Telegram is required. Set the personal bot and chat ID in .env.")
     else:
         delivery = "preview"
-    return Settings(tuple(sources), delivery, prepare, scope, alerts)
+    return Settings(tuple(sources), delivery, prepare, scope, alerts, outage=bool(outage.address()))
 
 
 def _fetch(source, raw):
@@ -226,6 +227,10 @@ def service_tick(name, stop):
             from .approvals import worker_tick
 
             worker_tick()
+        elif name == "outage":
+            result = outage.tick()
+            if result in ("withheld", "failed"):
+                print(f"Outage signal {result}. Check the job boards and this computer's network.", flush=True)
     except Exception:
         print(f"{name.capitalize()} tick failed. Check the local dashboard.", flush=True)
 
@@ -234,8 +239,8 @@ def run(settings, *, once=False, stop=None):
     """Poll different hosts concurrently. Serialize same-host traffic and delivery."""
     stop = stop or threading.Event()
     if once:
-        settings = replace(settings, collection=False, applications=False)
-    services = {name: 0 for name in ("collection", "applications") if getattr(settings, name)}
+        settings = replace(settings, collection=False, applications=False, outage=False)
+    services = {name: 0 for name in ("collection", "applications", "outage") if getattr(settings, name)}
     running = {}
     with state.singleton(), closing(state.connect()) as db:
         state.start(db, settings, int(time.time()))
@@ -247,7 +252,7 @@ def run(settings, *, once=False, stop=None):
             with (ThreadPoolExecutor(max_workers=4, thread_name_prefix="source") as pool,
                   ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio") as studio,
                   ThreadPoolExecutor(max_workers=1, thread_name_prefix="alerts") as alerts,
-                  ThreadPoolExecutor(max_workers=2, thread_name_prefix="services") as jobs):
+                  ThreadPoolExecutor(max_workers=3, thread_name_prefix="services") as jobs):
                 sending = None
                 last_beat = 0
                 while not stop.is_set():
@@ -258,7 +263,7 @@ def run(settings, *, once=False, stop=None):
                     for name, next_tick in services.items():
                         if time.monotonic() >= next_tick and (name not in running or running[name].done()):
                             running[name] = jobs.submit(service_tick, name, stop)
-                            services[name] = time.monotonic() + 60
+                            services[name] = time.monotonic() + (outage.EVERY if name == "outage" else 60)
                     for source, future in list(fetching.items()):
                         if not future.done():
                             continue
@@ -329,6 +334,7 @@ def describe(settings):
         print("Mail and social collection enabled for previously opted-in schedules.")
     if settings.applications:
         print("Authorized application worker enabled. Approved email can be sent independently of Telegram.")
+    print(f"Outside outage warning: {'on' if settings.outage else 'off. Set JF_OUTAGE_URL to enable it'}")
     if settings.prepare and not priority_prepare.MASTER.is_file():
         print("Jobs will be saved without drafts. Add private/priority-master.txt for Studio.")
     for source in settings.sources:
@@ -347,7 +353,7 @@ def main(argv=None):
             cmd.add_argument("--with-applications", action="store_true",
                              help="process explicitly authorized application jobs")
             cmd.add_argument("--once", action="store_true", help="check currently due sources once")
-    for name in ("boards", "chat-id", "health", "status", "test-alert", "uncertain"):
+    for name in ("boards", "chat-id", "health", "status", "test-alert", "test-outage", "uncertain"):
         commands.add_parser(name)
     updates = commands.add_parser("resolve-change")
     updates.add_argument("id", type=int)
@@ -399,6 +405,13 @@ def main(argv=None):
             result = monitor_delivery.deliver("RoleTrail test alert. Your personal notification channel is connected.")
             print(f"Telegram test {result.status}.")
             return int(result.status != "accepted")
+        if args.command == "test-outage":
+            url = outage.address()
+            if not url:
+                raise ValueError(f"Set {outage.KEY} in your private .env first.")
+            sent = outage.signal(url)
+            print("Outage signal accepted." if sent else "Outage signal failed. Check the address and network.")
+            return int(not sent)
         settings = load_settings(preview=args.preview)
         if args.command == "run" and (args.with_collection or args.with_applications):
             if args.once or args.preview:

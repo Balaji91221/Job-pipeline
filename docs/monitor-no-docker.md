@@ -57,6 +57,17 @@ tools/install-monitor.sh uninstall    # Keeps job history and settings.
 
 The installer confirms a heartbeat. If none arrives in 60 seconds, it removes the service and reports the likely cause. macOS restarts the worker about a minute after a crash. A closed or sleeping Mac checks nothing. After confirming coverage and one test alert, use `install --live` to allow the delivery mode saved in `private/monitor.json`. Run only one active alert sender.
 
+## Get a warning when the computer goes offline
+
+A stopped computer cannot report its own failure. Use a check-in service that warns you when signals stop, for example [Healthchecks.io](https://healthchecks.io).
+
+1. Create one check. Set the period to 5 minutes and the grace time to at least 15 minutes. Send its warnings somewhere other than the job alert chat.
+2. Put its private address in `.env` as `JF_OUTAGE_URL=https://...`. Treat it like a password.
+3. Run `python -m jobfinder.monitor test-outage`, then restart the monitor.
+4. Stop the monitor once and confirm that the warning reaches you.
+
+The monitor signals every 5 minutes, in preview too. It stays silent when more than half of the boards have no recent success, so a lost network also raises the warning. A board counts as recent for 30 minutes or two intervals, whichever is longer. The request has no job or personal data. The service sees your network address and the time. A laptop that sleeps will raise a warning each time.
+
 ## Back up and restore
 
 Stop the monitor and close the dashboard first. The command refuses to run beside the monitor. It cannot detect an open dashboard.
