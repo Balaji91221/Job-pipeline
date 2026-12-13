@@ -147,7 +147,9 @@ class Observation:
 
 def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notify=False):
     """One claimed request per board. Keep slow and failing feeds independent."""
-    raw = {} if prepare else None
+    # The snapshot needs description text to compare edits, even when no
+    # catalog or Studio work is requested. Only pass it on if opted in.
+    raw = {}
     attempted = False
     limited = False
 
@@ -179,7 +181,7 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
         with db:
             db.execute("""UPDATE monitor_sources SET failures=0,last_error=''
                           WHERE board=?""", (source.board,))
-        return Observation(raw, int(clock()))
+        return Observation(raw if prepare else None, int(clock()))
 
 
 def prepare_observation(source, observation):

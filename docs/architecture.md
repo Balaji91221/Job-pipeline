@@ -1,5 +1,7 @@
 # RoleTrail | System architecture and delivery plan
 
+Start with the [RoleTrail monitoring and application diagrams](roletrail-architecture.md) for the current worker, delivery guarantees, approval checks and proposed always-on deployment.
+
 **Goal** — Give one early-career software or AI engineer prompt notice of relevant openings and an application they can review within minutes. A useful result has a direct posting, an explanation of fit, an honest account of uncertainty and a practical next step. Judge the system by interviews per verified application and time to find a worthwhile opening.
 
 See the [product mind map, review findings and proposed shared service](product-design.md). The implementation today serves a single applicant per installation.
@@ -33,7 +35,7 @@ flowchart TD
 
 The scheduler claims each due board before the request and stores deadlines and provider cooldowns on disk. It runs up to four fetches in parallel with one active poll per provider or custom host. It spaces consecutive polls on the same provider. Three priority boards target one minute each, two target three minutes, and opt-in static pages run at 15 minutes or slower. The first complete snapshot of each new board is silent. Later complete snapshots queue fresh matches and retire missing entries. A failed check retains the previous complete snapshot and increases the next delay. Old daily watch reservations may delay a handoff.
 
-The alert and Studio executors run independently. In continuous mode a sender checks the durable queue about every second, reserving one alert before calling Telegram. It spaces attempts by at least two seconds after completion. A definite refusal backs off and a lost acknowledgment needs manual reconciliation. An unconfirmed send is held across a restart. A verified acknowledgment is recorded separately from employer publication and detection. Bursts add queue time. Existing posting IDs do not trigger another alert for an edit. Eligibility still needs a human check.
+The alert and Studio executors run independently. In continuous mode a sender checks the durable queue about every second, reserving one alert before calling Telegram. It spaces attempts by at least two seconds after completion. A definite refusal backs off and a lost acknowledgment needs manual reconciliation. An unconfirmed send is held across a restart. A verified acknowledgment is recorded separately from employer publication and detection. Bursts add queue time. Edits use a separate opt-in change queue for previously sent listings. Eligibility still needs a human check.
 
 Studio keeps at most the newest waiting snapshot per board. It saves qualifying jobs and prepares local drafts only with adequate evidence. A crash before capture can be recovered on a later complete snapshot while a job is still visible and fresh. A listing removed before the next check may be missed. The monitor does not use ICA to poll or send notifications. Personal material stays on the worker. Telegram receives the alert text and employer URL.
 

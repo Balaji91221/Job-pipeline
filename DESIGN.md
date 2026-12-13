@@ -77,3 +77,9 @@ A loading label or busy state precedes a request. Bind results to the latest que
 The reusable code is in `workspace_ui.py`, `ui/workspace.html`, `ui/workspace.css`, `ui/theme.js` and `ui/workspace.js` under `jobfinder`. Keep private records out of HTML templates. The import preview allows the two shared scripts by content hash. Make changes to the shared scripts at their source so the policy stays synchronized.
 
 For every release, review both themes at 1440, 820 and 390 px. Check 320 px on small forms. Verify the system theme switch, storage denial, keyboard-only operation, saved views, HTML-like titles, empty data, network failures and long text. Inspect timestamps and status changes against stored records. Run the browser tests on an isolated database with outbound delivery mocked. Use [the operating guide](docs/graphite-workflows.md) for service boundaries and [the original product review](docs/product-design.md) for evidence rules.
+
+## Monitoring and approval evidence
+
+Use the [monitoring architecture](docs/roletrail-architecture.md) to interpret the status fields. The first line describes the process. The board summary uses the last successful observation of each enabled source and marks it late after two intervals. Keep the latest failure visible even when the last success was recent. A missing observation and a future clock each get their own text. Use the neutral surface for the summary and warning text for exceptions. No data means no ratio.
+
+Show the employer time, first detection and recorded confirmation independently. Omit intervals when start or end is missing or reversed. A confirmed change that invalidates an email packet needs a new listing review. Keep the review step separate from the delivery receipt. The final submission record carries the approved file or an explicit missing-file state.

@@ -21,7 +21,7 @@ After normal project setup, open PowerShell in the directory containing `jf.py`.
 .\.venv\Scripts\python.exe -m jobfinder.monitor run --preview
 ```
 
-Watch **Last successful check** for each source. A heartbeat only confirms the process is alive. Stop with Ctrl+C. For real alerts, configure the private chat, select the delivery mode and restart without `--preview`. The [Windows sign-in task](monitor-hosting.md#windows-at-sign-in) is optional where local policy permits it. Neither launcher needs Docker.
+Watch **Last successful check** for each source. A heartbeat only confirms the process is alive. **Feed freshness** groups boards by the age of the most recent successful check. A board is late after two configured intervals. A failure can coexist with a recent success. The summary does not change retry times or dispatch rules. When timestamps allow, recent matches show the delay from reported publication to detection and from detection to recorded confirmation. Manual reconciliation can extend the latter. Stop with Ctrl+C. For real alerts, configure the private chat, select the delivery mode and restart without `--preview`. The [Windows sign-in task](monitor-hosting.md#windows-at-sign-in) is optional where local policy permits it. Neither launcher needs Docker.
 
 ## Keep running on a private Linux host
 
@@ -58,7 +58,7 @@ The **Delivery** dropdown controls Telegram alerts only. Explicitly enabling the
 
 ## Understand posting changes
 
-The first complete snapshot and checks after a long outage establish a silent baseline. New targeted IDs use the existing publication and freshness checks. Recent matches shows first detection separately from employer publication. The change log compares titles, location, deadlines and canonical links. When capture is enabled and the provider supplies text, the worker also compares normalized description hashes. Cosmetic changes to letter case, whitespace and known tracking parameters are ignored for stable IDs.
+The first complete snapshot and checks after a long outage establish a silent baseline. New targeted IDs use the existing publication and freshness checks. Recent matches shows first detection separately from employer publication. The change log compares titles, location, deadlines and canonical links. When the provider supplies text, the worker also compares normalized description hashes, even when Studio capture is off. The first available text establishes a reference. Missing text keeps the last hash. The change log stores hashes, not the full description. Cosmetic changes to letter case, whitespace and known tracking parameters are ignored for stable IDs.
 
 Each removal event requires two complete checks missing the same ID. Failed checks retain the last complete snapshot. An absent listing is evidence that the board stopped showing it. Only the employer can confirm the job is closed. A passed deadline and a subsequent relisting are separate events. The worker prioritizes new matches over changes, coalesces pending changes for a job, spaces accepted updates for the same job by at least five minutes and shares Telegram cooldowns across the queue.
 

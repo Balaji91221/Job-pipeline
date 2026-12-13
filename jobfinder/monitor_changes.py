@@ -41,6 +41,7 @@ def init(db):
             attempts INTEGER DEFAULT 0, accepted INTEGER);
         CREATE INDEX IF NOT EXISTS monitor_change_queue ON monitor_events(status,due);
         CREATE INDEX IF NOT EXISTS monitor_change_job ON monitor_events(board,ident,id);
+        CREATE INDEX IF NOT EXISTS monitor_change_time ON monitor_events(board,detected);
     """)
 
 
@@ -50,13 +51,14 @@ def _flat(value):
 
 def _digest(raw):
     if isinstance(raw, dict):
-        value = raw.get("content") or raw.get("descriptionPlain") or raw.get("descriptionHtml")
+        value = (raw.get("content") or raw.get("descriptionPlain")
+                 or raw.get("descriptionHtml") or raw.get("description"))
     else:
         value = getattr(raw, "description", None)
     if not isinstance(value, str) or not value.strip():
         return None
-    plain = re.sub("<[^<>]*>", " ", html.unescape(value))
-    return hashlib.sha256(_flat(plain).encode("utf-8", "replace")).hexdigest()
+    plain = _flat(re.sub("<[^<>]*>", " ", html.unescape(value)))
+    return hashlib.sha256(plain.encode("utf-8", "replace")).hexdigest() if plain else None
 
 
 def _difference(old, new, digest):
@@ -103,6 +105,10 @@ def observe(db, board, rows, now, baseline, match, raw, notify):
         if not prior_match and not match(title, location):
             continue
         digest = _digest((raw or {}).get(ident, {}))
+        # Missing text is not evidence of an edit. Keep the last comparable
+        # hash so a later complete description can still be checked.
+        if digest is None and old:
+            digest = old["digest"]
         if not old or old["missing"] or old["digest"] != digest:
             history.append((board, ident, 0, digest))
         if not old:

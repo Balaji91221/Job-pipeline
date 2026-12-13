@@ -72,6 +72,10 @@ main button.primary:hover,.job-actions .review:hover {background:var(--rt-action
   font:12px/1.6 var(--rt-mono,ui-monospace,monospace);letter-spacing:-.15px;
 }
 #snapshot .diff {grid-column:1/-1;color:var(--muted)}
+#snapshot .feed-health {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;
+  margin:12px 0 0;padding:11px 14px;background:var(--wash);border-radius:6px;font-size:13px}
+.feed-health strong {font-weight:600}
+.feed-health small {flex-basis:100%;color:var(--muted);font-size:12px}
 main .inline {display:inline;padding:2px 4px}
 main details summary {cursor:pointer}
 main dialog {border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:20px 24px;

@@ -44,8 +44,47 @@ def _time(stamp, missing="—"):
     return f'<time datetime="{local.isoformat()}">{local:%d %b, %H:%M:%S}</time>'
 
 
+def _freshness(row, now):
+    last = row["last_ok"]
+    if last is None:
+        return "No success yet"
+    if last > now:
+        return "Check clock"
+    return "Within window" if now - last <= 2 * row["interval_seconds"] else "Late"
+
+
+def _feed_health(sources, now):
+    if not sources:
+        return ""
+    states = [_freshness(row, now) for row in sources]
+    current = states.count("Within window")
+    parts = [f"{current} of {len(states)} within window"]
+    for state in ("Late", "No success yet", "Check clock"):
+        if count := states.count(state):
+            parts.append(f"{count} {state.lower()}")
+    failed = sum(row["failures"] > 0 for row in sources)
+    if failed:
+        parts.append(f'{failed} latest check{"s" if failed > 1 else ""} failed')
+    return f"""<div class="feed-health">
+      <strong>Feed freshness</strong><span>{" · ".join(parts)}</span>
+      <small>A board is within window if its last successful check was within two polling intervals.
+      A failed check can still fall inside that window.</small>
+    </div>"""
+
+
+def _elapsed(start, end):
+    if start is None or end is None or end < start:
+        return ""
+    minutes, seconds = divmod(end - start, 60)
+    hours, minutes = divmod(minutes, 60)
+    return " ".join(f"{value}{unit}" for value, unit in ((hours, "h"), (minutes, "m"), (seconds, "s"))
+                    if value) or "0s"
+
+
 def _board(row, now, state):
     interval = row["interval_seconds"]
+    health = _freshness(row, now)
+    tone = "" if health == "Within window" else "warning"
     cadence = f"{interval // 60} min" if interval % 60 == 0 else f"{interval} sec"
     due = row["next_poll"]
     if state != "running":
@@ -66,7 +105,7 @@ def _board(row, now, state):
     warnings = "".join(f'<p class="warning">{note}</p>' for note in notes)
     return f"""<li>
         <div><h3>{escape(row["company"])}</h3><small>{escape(row["board"])} · <span class="cadence">Every {cadence}</span></small></div>
-        <div><small>Last successful check</small>{_time(row["last_ok"], "Never")}</div>
+        <div><small>Last successful check</small>{_time(row["last_ok"], "Never")}<small class="{tone}">{health}</small></div>
         <div><small>Next poll</small>{poll}</div>
         <div><small>{row["live"]} live listings</small>{row["pending"]} pending · {row["sent"]} sent</div>
         {warnings}</li>"""
@@ -92,12 +131,16 @@ def _job(row):
     title = escape(row["title"])
     company = " · ".join(escape(text) for text in (row["company"], row["location"]) if text)
     alert = _ALERTS.get(row["state"], "Unknown")
+    lag = _elapsed(row["published"], row["first_seen"])
+    detected = f'<small>{lag} after publication</small>' if lag else ""
     if row["state"] == "sent" and row.get("accepted_at") is not None:
         alert += f'<small>Confirmed {_time(row["accepted_at"])}</small>'
+        if delay := _elapsed(row["first_seen"], row["accepted_at"]):
+            alert += f"<small>{delay} to confirmation</small>"
     tone = "warning" if row["state"] == "uncertain" else ""
     return f"""<li>
         <div><h3>{title}</h3><small>{company}</small></div>
-        <div><small>First detected</small>{_time(row["first_seen"])}</div>
+        <div><small>First detected</small>{_time(row["first_seen"])}{detected}</div>
         <div><small>Published</small>{_time(row["published"], "Unknown")}</div>
         <div class="{tone}"><small>Alert</small>{alert}</div>
         <div class="job-actions" role="group" aria-label="{title} · {company}">{_actions(row)}</div></li>"""
@@ -164,11 +207,13 @@ def _snapshot(report):
       <div class="line"><h2>Employer boards <span>{len(report["sources"])}</span></h2>
         <div class="jump"><a href="#matches">Matches</a><a href="#changes">Changes</a></div></div>
       <p>All times are in India Standard Time. Refreshing reads local status only.</p>
+      {_feed_health(report["sources"], report["checked_at"])}
       <ul>{boards or "<li>No board checks recorded yet.</li>"}</ul>
     </section>
     <section>
       <h2 id="matches" tabindex="-1">Recent matches</h2>
-      <p>Detection happens when a poll finds the role. The employer may publish it earlier or omit the date.</p>
+      <p>Detection uses the first poll that found the role. Publication can be unknown.
+      Confirmation records Telegram acceptance or a manual resolution. It does not indicate when you read the alert.</p>
       <ul>{jobs or "<li>No new matches yet. The first check sets a silent baseline.</li>"}</ul>
     </section>
     <section>

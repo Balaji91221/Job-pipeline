@@ -1,13 +1,16 @@
 """Local Level 3/4 boundary tests. All delivery calls terminate in memory."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from jobfinder import application_email, approvals, catalog, config, mail_digest, resume_workspace, store, tracker
+from jobfinder import (application_email, approvals, catalog, config, mail_digest, monitor_changes,
+                       resume_workspace, store, tracker, watch)
 from jobfinder.discover.base import JobPosting
 from jobfinder.profile import Profile
 
@@ -21,6 +24,7 @@ MASTER = "Anya Example\nanya@example.test\n- Delivered Python APIs."
 def owner(tmp_path, monkeypatch):
     monkeypatch.delenv("JF_HOSTED", raising=False)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "local.db")
+    monkeypatch.setattr(watch, "STATE", tmp_path / "priority-watch.db")
     monkeypatch.setenv("JF_APPLICATION_SMTP_ENABLED", "true")
     monkeypatch.setattr(config, "ELIGIBILITY", {})
     monkeypatch.setattr(mail_digest.Settings, "load", lambda: SMTP)
@@ -174,6 +178,72 @@ def test_changes_before_dispatch_return_to_review(owner, monkeypatch, change):
         assert conn.execute("SELECT reason FROM approval_queue WHERE state='held'").fetchone()[0]
         if change != "manual":
             assert not conn.execute("SELECT 1 FROM applications").fetchone()
+
+
+def _watch_event(when, kind="edited", board="greenhouse:example", ident="id:21"):
+    with closing(sqlite3.connect(watch.STATE)) as db, db:
+        watch._init(db)
+        monitor_changes.init(db)
+        db.execute("""INSERT INTO monitor_events(board,ident,detected,kind,title,url,status)
+                      VALUES(?,?,?,?,'Software Engineer',?,'local')""",
+                   (board, ident, int(when.timestamp()), kind, "https://boards.greenhouse.io/example/jobs/21"))
+
+
+@pytest.mark.parametrize("kind", ["edited", "no longer listed", "deadline passed", "relisted"])
+def test_confirmed_monitor_change_blocks_level_four_before_reservation(owner, kind):
+    owner.enable()
+    key = owner.prepare()
+    owner.queue(key)
+    assert not watch.STATE.exists()
+    # The employer was re-observed after a change. An existing authorization
+    # still belongs to the earlier posting, even if the email hashes match.
+    now = datetime.now(timezone.utc)
+    with tracker.session(write=True) as conn:
+        conn.execute("UPDATE approval_queue SET authorized=?", ((now - timedelta(minutes=2)).isoformat(),))
+    _watch_event(now - timedelta(minutes=1), kind)
+    before = watch.STATE.read_bytes()
+    assert approvals.worker_tick()["state"] == "blocked"
+    assert approvals.worker_tick()["state"] == "idle"
+    assert not owner.messages and owner.read()["used"] == 0
+    with store.session() as conn:
+        assert not conn.execute("SELECT 1 FROM applications").fetchone()
+        assert "monitor" in conn.execute("SELECT reason FROM approval_queue WHERE state='held'").fetchone()[0]
+    assert watch.STATE.read_bytes() == before
+    owner.queue(key)
+
+
+def test_monitor_url_identity_and_same_second_change_require_refresh(owner):
+    owner.enable()
+    key = owner.prepare()
+    with store.session() as conn:
+        seen = datetime.fromisoformat(conn.execute("SELECT last_seen FROM jobs").fetchone()[0])
+    _watch_event(seen, ident="url:https://boards.greenhouse.io/example/jobs/21?gh_src=source")
+    assert not owner.read()["review"][0]["ready"]
+    response = owner.post("authorize", **owner.packet(key))
+    assert response.status_code == 409 and "monitor" in response.json()["detail"]
+    assert approvals.worker_tick()["state"] == "idle" and not owner.messages
+
+
+def test_distinct_and_old_monitor_events_and_one_missed_poll_do_not_block(owner):
+    owner.enable()
+    key = owner.prepare()
+    now = datetime.now(timezone.utc)
+    _watch_event(now - timedelta(minutes=1))
+    _watch_event(now, board="greenhouse:elsewhere")
+    _watch_event(now, ident="id:22")  # Even an identical title and URL are weaker than a native ID.
+    with closing(sqlite3.connect(watch.STATE)) as db, db:
+        db.execute("INSERT INTO priority_posts(board,ident,live) VALUES('greenhouse:example','id:21',0)")
+        db.execute("INSERT INTO monitor_history(board,ident,missing) VALUES('greenhouse:example','id:21',1)")
+    owner.queue(key)
+    assert approvals.worker_tick()["state"] == "accepted" and len(owner.messages) == 1
+
+
+def test_unreadable_monitor_history_holds_queued_packet(owner):
+    owner.enable()
+    owner.queue(owner.prepare())
+    watch.STATE.write_bytes(b"invalid sqlite file")
+    assert approvals.worker_tick()["state"] == "blocked" and not owner.messages
+    assert "monitor history" in owner.read()["review"][0]["hold"]
 
 
 @pytest.mark.parametrize(("problem", "expected"), [(mail_digest.DefinitelyUnsent, "refused"), (OSError, "uncertain")])

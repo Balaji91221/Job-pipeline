@@ -6,17 +6,21 @@ Nothing in a catalog import, résumé approval, page view or preview grants cons
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import application_email as delivery
-from . import autofill, catalog, config, resume_workspace as studio, store, tracker, workflow_agent
+from . import autofill, catalog, config, resume_workspace as studio, store, tracker, watch, workflow_agent
+from .discover import board_registry
+from .discover.base import employer_identity
 from .hosted_access import require_owner
 from .workspace_ui import workspace
 
@@ -80,7 +84,51 @@ def _recent(stamp, now):
         return False
 
 
-def _check(conn, job, now):
+def _watch_guard(job, observed, authorized):
+    """Veto a stale packet using committed local events, never a live board request.
+
+    Only the primary ATS board and a matching employer fingerprint count. Missing
+    or pre-event watch stores, unwatched jobs and unresolvable identities supply
+    no extra evidence. A single missed poll is not a confirmed removal. Events
+    committed after reservation cannot retract an email already in flight.
+    """
+    board = job["source"]
+    if board.partition(":")[0] not in board_registry.PLATFORMS:
+        return
+    # A later catalog refresh cannot silently renew an older authorization.
+    # The monitor only records seconds. A tie needs a later observation.
+    cutoff = min(int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
+                 for s in (observed, authorized) if s)
+    try:
+        watch.STATE.stat()
+        uri = watch.STATE.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.2)) as db:
+            if not autofill._table_exists(db, "monitor_events"):
+                return
+            for ident, in db.execute("""SELECT DISTINCT ident FROM monitor_events
+                    WHERE board=? AND detected>=?
+                    AND kind IN ('edited','no longer listed','deadline passed','relisted')""",
+                    (board, cutoff)):
+                # An explicit provider ID outranks a reused or outdated URL.
+                if not isinstance(ident, str):
+                    raise sqlite3.DatabaseError("Unreadable posting identity")
+                if ident.startswith("id:"):
+                    key = employer_identity(board, "", ident[3:])
+                elif ident.startswith("url:"):
+                    key = employer_identity("", ident[4:])
+                else:
+                    continue
+                if key == job["catalog_id"]:
+                    raise HTTPException(409, "The monitor recorded a posting change. "
+                                             "Refresh the employer listing and review the packet again.")
+    except FileNotFoundError:
+        return
+    except (OSError, sqlite3.Error):
+        raise HTTPException(409, "Could not check local monitor history. "
+                                 "Verify it before authorizing delivery.") from None
+
+
+def _check(conn, job, now, authorized=None):
     """Match the assessed employer listing and recompute against today's profile."""
     _local()
     if not set(job["alias_ids"]).isdisjoint(catalog._submitted(conn)):
@@ -94,6 +142,7 @@ def _check(conn, job, now):
         raise HTTPException(409, "Level 4 requires an active employer listing with verified eligibility.")
     if not _recent(current["last_seen"], now):
         raise HTTPException(409, "Refresh the employer listing. Its last observation must be under 24 hours old.")
+    _watch_guard(job, current["last_seen"], authorized)
     if catalog._profile_fit(catalog._personalize(job, catalog._profile(), now), "captured") != "matches":
         raise HTTPException(409, "Your current profile does not confirm eligibility. Review this job manually.")
     if delivery.existing_receipt(conn, job):
@@ -186,7 +235,7 @@ def _reserve(conn, item, job, packet, app, message_id, started):
         raise HTTPException(409, "Authorization expired or changed. Review the packet again.")
     if _today(conn, datetime.fromisoformat(started)) >= policy["daily_cap"]:
         raise HTTPException(409, "Daily limit reached during reservation. Review before reauthorizing.")
-    _check(conn, job, now)
+    _check(conn, job, now, item["authorized"])
     updated = conn.execute("""UPDATE approval_queue SET state='reserved',started=?,app=?,message_id=?,
         subject=?,body=?,posting=?,sha=? WHERE id=? AND state='queued' AND preview=?""",
         (started, app, message_id, packet["subject"], packet["body"], packet["posting"],
