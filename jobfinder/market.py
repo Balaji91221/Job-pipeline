@@ -54,7 +54,7 @@ _OFFICIAL = frozenset(
     )
 )
 _POSTED = _OFFICIAL - {"greenhouse", "lever", "workday"}
-_DISCOVERY = frozenset(("rss", "adzuna", "careerjet", "unstop", "himalayas"))
+_DISCOVERY = frozenset(("page", "rss", "adzuna", "careerjet", "unstop", "himalayas"))
 HIMALAYAS_URL = "https://himalayas.app/"
 
 _IN = re.compile(

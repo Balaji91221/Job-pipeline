@@ -1,0 +1,23 @@
+# Only application source, UI assets imported by Python, build requirements
+# and the public board registry belong in the worker's build context.
+**
+!requirements.txt
+!requirements-crawler.txt
+!jf.py
+!jobfinder/*.py
+!jobfinder/discover/*.py
+!jobfinder/ui/*.css
+!jobfinder/ui/*.html
+!jobfinder/ui/*.js
+!data/market-evidence.json
+!data/targets/ats_map.json
+!data/targets/companies.json
+
+# Do not re-include secrets or editor backups with a source file extension.
+**/.env*
+**/.git
+**/.git/**
+**/*[Bb][Aa][Cc][Kk][Uu][Pp]*
+**/*.[Bb][Aa][Kk]*
+**/*.[Oo][Ll][Dd]*
+**/*~

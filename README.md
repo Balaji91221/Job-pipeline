@@ -1,5 +1,9 @@
 # RoleTrail
 
+[Continuous job alerts and optional Crawl4AI](docs/continuous-monitor.md) · [Windows and Docker setup](docs/monitor-hosting.md)
+
+For the new continuous worker, use this checkout or the complete monitor ZIP. Open [Priority monitor](http://127.0.0.1:8765/monitor) in your local dashboard to check the last poll and alert status. Run **one** worker per private database. Stop old priority watch schedules before switching.
+
 [Audited pilot setup for Windows, priority alerts, IBM ICA and Vercel](docs/pilot-setup.md)
 
 [![Tests](https://github.com/Rahul21sai/Job-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/Rahul21sai/Job-pipeline/actions/workflows/tests.yml)

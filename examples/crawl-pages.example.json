@@ -1,0 +1,14 @@
+{
+  "pages": [
+    {
+      "slug": "mozilla",
+      "company": "Mozilla",
+      "url": "https://www.mozilla.org/en-US/careers/listings/",
+      "interval_minutes": 60,
+      "row": "#listings-positions tr.position",
+      "title": "td.title a",
+      "link": "td.title a",
+      "location": "td.location"
+    }
+  ]
+}

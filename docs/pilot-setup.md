@@ -1,3 +1,5 @@
+> For continuous alerts, follow [the monitor guide](continuous-monitor.md) and [worker setup](monitor-hosting.md). Skip the standalone watch commands below when the monitor owns your schedule. The pilot commands describe the older manual workflow.
+
 ## Windows setup
 
 **Use a personal Windows computer for the pilot.** It has the widest collection, the priority watcher, local résumé files and the browser assistant. Vercel is useful later for access from a phone. A sleeping computer stops checking boards.

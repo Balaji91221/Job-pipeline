@@ -1,12 +1,45 @@
 # RoleTrail | System architecture and delivery plan
 
-**Goal** — Give one early-career software or AI engineer a short, credible queue of jobs they can act on each day. A useful result has a direct posting, an explanation of fit, an honest account of uncertainty and a practical next step. Judge the system by interviews per verified application and time to find a worthwhile opening.
+**Goal** — Give one early-career software or AI engineer prompt notice of relevant openings and an application they can review within minutes. A useful result has a direct posting, an explanation of fit, an honest account of uncertainty and a practical next step. Judge the system by interviews per verified application and time to find a worthwhile opening.
 
 See the [product mind map, review findings and proposed shared service](product-design.md). The implementation today serves a single applicant per installation.
 
 See the [implemented collector, identity, account and résumé architecture](collection-architecture.md) for component boundaries, diagrams, failure behavior and a reproducible pilot.
 
 See the [workflow agent and form autofill architecture](workflow-agent.md) for the connection from a vacancy and approved résumé to an employer form and the application ledger.
+
+## Continuous monitoring and application preparation
+
+Run one long-lived `python -m jobfinder.monitor run` process on the machine holding the application databases. Docker Compose starts it on an always-on Linux host and restarts an exited process. Windows Task Scheduler can run it at sign-in. Closing the UI leaves it running. Web requests, dashboard refreshes, Vercel functions and daily digests are outside the time-sensitive path. See [worker setup](monitor-hosting.md) and [the monitoring guide](continuous-monitor.md).
+
+```mermaid
+flowchart TD
+  A["Persistent scheduler"] --> B["Direct employer feeds"]
+  A --> C["Approved static pages"]
+  C --> D["Crawl4AI CSS extraction"]
+  D --> E["Validate and match new IDs"]
+  B --> E
+  E --> F[("SQLite observations and alert queue")]
+  F --> G["Telegram delivery"]
+  F --> H["Local eligibility check"]
+  G --> I["Open employer form"]
+  H --> J["Save match or evidence-based draft"]
+  J --> K["Review résumé"]
+  I --> L["Applicant verifies and submits"]
+  K --> L
+  G --> M["Delivery receipt"]
+  M --> F
+```
+
+The scheduler claims each due board before the request and stores deadlines and provider cooldowns on disk. It runs up to four fetches in parallel with one active poll per provider or custom host. It spaces consecutive polls on the same provider. Three priority boards target one minute each, two target three minutes, and opt-in static pages run at 15 minutes or slower. The first complete snapshot of each new board is silent. Later complete snapshots queue fresh matches and retire missing entries. A failed check retains the previous complete snapshot and increases the next delay. Old daily watch reservations may delay a handoff.
+
+The alert and Studio executors run independently. In continuous mode a sender checks the durable queue about every second, reserving one alert before calling Telegram. It spaces attempts by at least two seconds after completion. A definite refusal backs off and a lost acknowledgment needs manual reconciliation. An unconfirmed send is held across a restart. A verified acknowledgment is recorded separately from employer publication and detection. Bursts add queue time. Existing posting IDs do not trigger another alert for an edit. Eligibility still needs a human check.
+
+Studio keeps at most the newest waiting snapshot per board. It saves qualifying jobs and prepares local drafts only with adequate evidence. A crash before capture can be recovered on a later complete snapshot while a job is still visible and fresh. A listing removed before the next check may be missed. The monitor does not use ICA to poll or send notifications. Personal material stays on the worker. Telegram receives the alert text and employer URL.
+
+`data/priority-watch.db` holds schedules, observations, pending deliveries, retry timers, receipts, capture references and heartbeat. `data/jobfinder.db` holds saved jobs, draft versions and application records. An exclusive SQLite transaction on `data/monitor-lock.db` prevents another worker on the same local disk. Independent machines do not share this lock. Keep one live sender. The dashboard reads local status at `/monitor` every 30 seconds and links to a captured record only after verifying the corresponding URL. A separate Vercel workspace does not read those databases.
+
+Treat a heartbeat older than 90 seconds as stale. A healthy heartbeat alone cannot prove source freshness. Inspect last successful checks, pending messages and uncertain receipts. A restart policy handles exits. Use host-level monitoring for host outages and investigate an unhealthy running container. This implementation does not promise instant publication feeds or continuous availability during outages.
 
 ## One role from discovery to interview
 
@@ -21,7 +54,7 @@ Imagine a founder posts a hiring link on X, a job alert arrives by mail, and the
 
 ## Runtime
 
-The local product is one FastAPI application with a Python command line and a SQLite database. The scheduler runs bounded commands on the same machine. This keeps the application usable without a cloud deployment and gives every workflow one place to record what happened. Splitting these operations into separately deployed services would add credentials, network failure modes and reconciliation work for one user's queue.
+The local product has a persistent worker for priority employers, a FastAPI dashboard and a command line. The general scheduler runs bounded scans for broader coverage. They share a private checkout and local SQLite storage. The priority worker continues without a dashboard session.
 
 ```mermaid
 flowchart TD

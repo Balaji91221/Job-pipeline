@@ -1,0 +1,39 @@
+main {max-width:1100px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.tabs {margin-bottom:18px}
+#updates {display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);width:fit-content;cursor:pointer}
+#updates input {accent-color:var(--primary);margin:0}
+#snapshot {margin-top:16px}
+.state {font-size:18px;font-weight:650;color:var(--ink)}
+.state:before {width:10px;height:10px}
+.state.needs_setup {color:var(--warning)}
+dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;background:var(--wash);border-radius:8px;padding:18px;margin:12px 0}
+dt {font-size:13px;color:var(--muted)}
+dd {margin:2px 0 0;font-size:16px;font-weight:600}
+section,details {margin-top:28px}
+ul {list-style:none;margin:14px 0 0;padding:0;border-top:1px solid var(--line)}
+li {display:grid;gap:12px;grid-template-columns:1.5fr repeat(3,1fr);padding:15px 0;border-bottom:1px solid var(--line);font-size:14px}
+li>* {min-width:0}
+li:not(:has(div)) {display:block;color:var(--muted)}
+li small {display:block}
+li time,li .cadence {display:inline-block}
+li p.warning {grid-column:1/-1;margin:0}
+.job-actions {display:flex;grid-column:1/-1;flex-wrap:wrap;gap:8px;color:var(--muted)}
+.job-actions .review {background:var(--primary);color:var(--inverse);border-color:var(--primary)}
+.job-actions .review:hover {filter:brightness(1.1)}
+details summary {font-weight:600}
+details[open] p {margin:14px 0 5px}
+details code {display:block;background:var(--wash);padding:9px 12px;border-radius:6px}
+@media (max-width:990px) {
+  li {grid-template-columns:repeat(3,minmax(0,1fr))}
+  li div:first-child {grid-column:1/-1}
+}
+@media (max-width:640px) {
+  li {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  li div:nth-child(4) {grid-column:1/-1}
+  li div:nth-child(4) small:first-child {display:inline;margin-right:10px}
+  .job-actions .action {flex:1;min-height:44px;padding-inline:8px}
+  dl {display:block;padding:14px}
+  dl div {display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  dl div+div {margin-top:8px}
+  dd {font-size:14px;text-align:right}
+}

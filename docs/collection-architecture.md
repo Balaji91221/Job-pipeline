@@ -1,5 +1,7 @@
 # How RoleTrail collects a job and prepares an application
 
+The [continuous worker](continuous-monitor.md) handles rapid employer checks in a separate process. It shares the local catalog with the general scans described here. See its [runtime and alert queue](architecture.md#continuous-monitoring-and-application-preparation).
+
 RoleTrail is a single-owner application. FastAPI serves the browser, Python runs the same domain functions from scheduled tasks and commands, and SQLite holds the candidate's working history. A browser tab can close during collection. The server or the optional Windows task must be running for another check to start.
 
 ## Runtime and ownership

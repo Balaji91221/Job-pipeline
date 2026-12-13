@@ -19,8 +19,14 @@ MASTER = config.ROOT / "private" / "priority-master.txt"
 def _posting(board, company, raw, observation):
     """Use the exact snapshot that triggered the alert. No additional HTTP call."""
     provider, slug = board.split(":")
-    payload = [raw] if provider == "lever" else {"jobs": [raw]}
-    [posting] = ats_boards.adapter(provider)(slug, company, get_json=lambda url: payload)
+    if provider == "page":
+        from .discover.base import JobPosting
+        if not isinstance(raw, JobPosting) or (raw.source, raw.company) != (board, company):
+            raise ValueError("Unexpected career-page record.")
+        posting = raw
+    else:
+        payload = [raw] if provider == "lever" else {"jobs": [raw]}
+        [posting] = ats_boards.adapter(provider)(slug, company, get_json=lambda url: payload)
     if posting.url != observation["url"] or posting.title != observation["title"]:
         raise ValueError("The observation and the employer response do not match.")
     posting.source_expires_at = observation["deadline"]
@@ -67,8 +73,8 @@ def capture(db, board, company, raw, now, include_undated, limit, prefer_india):
         SELECT p.*, c.digest FROM priority_posts p LEFT JOIN priority_captures c
           ON p.board=c.board AND p.ident=c.ident
         WHERE p.board=? AND p.live=1 AND p.first_seen>=?
-          AND ((p.state IN ('ready','sent','uncertain') AND p.published BETWEEN ? AND ?)
-               OR (? AND p.published IS NULL AND p.state IN ('undated','sent','uncertain')))
+          AND ((p.state IN ('ready','sent','uncertain','duplicate') AND p.published BETWEEN ? AND ?)
+               OR (? AND p.published IS NULL AND p.state IN ('undated','sent','uncertain','duplicate')))
         ORDER BY p.first_seen,p.ident
     """, (board, now - 86400, now - 86400, now, include_undated)).fetchall()
     if not rows:
@@ -82,7 +88,7 @@ def capture(db, board, company, raw, now, include_undated, limit, prefer_india):
             posting = _posting(board, company, raw[row["ident"]], row)
             if posting.description.strip():
                 studio._text(posting.description, "the job description")
-        except (TypeError, ValueError, AttributeError, HTTPException):
+        except (TypeError, ValueError, KeyError, AttributeError, HTTPException):
             lines.append(f"Skipped an unreadable posting on {board}. It will be checked again.")
             continue
         fields = [posting.title, posting.location, posting.url, posting.description,

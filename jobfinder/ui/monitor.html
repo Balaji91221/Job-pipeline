@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Priority monitor · RoleTrail</title>
+<!-- THEME -->
+<style>/* SHARED */
+/* STYLE */</style>
+</head><body>
+<a class="skip" href="#main">Skip to monitor</a><!-- WORKSPACE -->
+<main id="main">
+  <header class="heading">
+    <div><h1>Priority monitor</h1><p>Track selected employer boards on this computer.</p></div>
+    <a class="action" href="/monitor">Refresh status</a>
+  </header>
+  <nav class="tabs" aria-label="Collection">
+    <a href="/collection">Schedules</a><a href="/monitor" aria-current="page">Priority monitor</a>
+  </nav>
+  <label id="updates" hidden><input type="checkbox" checked> Refresh status every 30 seconds</label>
+  <p id="notice" role="status" class="warning"></p>
+  <div id="snapshot"><!-- SNAPSHOT --></div>
+  <details>
+    <summary>Local startup commands</summary>
+    <p>Activate the project environment and open a terminal in the project folder.</p>
+    <p>Check settings</p><code>python -m jobfinder.monitor check</code>
+    <p>Send a test message to your private Telegram chat</p><code>python -m jobfinder.monitor test-alert</code>
+    <p>Start the monitor and keep the terminal open</p><code>python -m jobfinder.monitor run</code>
+    <p>By default, the monitor sends alerts when Telegram is configured. Otherwise it runs in preview mode.</p>
+  </details>
+</main>
+<script>/* LOGIC */</script>
+</body></html>

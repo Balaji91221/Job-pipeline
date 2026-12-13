@@ -1,0 +1,11 @@
+{
+  "boards": {
+    "greenhouse:hackerrank": 1,
+    "greenhouse:observeai": 1,
+    "greenhouse:groww": 3,
+    "ashby:g2": 1,
+    "lever:paytm": 3
+  },
+  "delivery": "auto",
+  "prepare": true
+}

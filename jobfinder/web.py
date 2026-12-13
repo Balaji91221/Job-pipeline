@@ -36,6 +36,7 @@ from .collection_web import router as collection_router
 from .connector_setup import callback as gmail_callback, gmail_return, router as connector_setup_router
 from .resume_workspace import router as resume_router
 from .schedule_ui import router as schedule_screen_router
+from .monitor_ui import router as monitor_router
 from .setup_web import router as setup_screen_router
 from .discover import details
 from .intake_web import router as intake_web_router
@@ -70,6 +71,7 @@ app.include_router(autofill_screen_router)
 app.include_router(browser_assistant_router)
 app.include_router(collection_router)
 app.include_router(schedule_screen_router)
+app.include_router(monitor_router)
 app.include_router(connector_setup_router)
 app.include_router(setup_screen_router)
 app.include_router(resume_router)

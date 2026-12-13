@@ -133,13 +133,26 @@ def snapshot(board, get=_get, sleep=time.sleep, *, capture=None):
             loc, pub, deadline = row.get("location", ""), row.get("publishedAt"), None
         if not isinstance(title, str) or not title.strip() or not market.public_link(url):
             raise WatchError("listing missing its title or public job URL")
-        if row.get("workplaceType") or row.get("isRemote") is True:
-            loc = f"{loc} {row.get('workplaceType') or 'Remote'}".strip()
+        # Validate before handing the snapshot to SQLite. An unexpected nested
+        # location or invalid Unicode must fail only this provider's check.
+        loc = "" if loc is None else loc
+        mode = row.get("workplaceType")
+        posting_id = row.get("id")
+        if (not isinstance(loc, str) or (mode is not None and not isinstance(mode, str))
+                or (posting_id is not None and type(posting_id) not in (int, str))):
+            raise WatchError("invalid listing location, workplace type or ID")
+        if mode or row.get("isRemote") is True:
+            loc = f"{loc} {mode or 'Remote'}".strip()
         ident = (
-            "id:" + str(row["id"])
-            if row.get("id") not in (None, "")
+            "id:" + str(posting_id)
+            if posting_id not in (None, "")
             else "url:" + urldefrag(url).url
         )
+        try:
+            if any(b"\0" in value.encode("utf-8") for value in (title, loc, url, ident)):
+                raise WatchError("invalid listing text")
+        except UnicodeEncodeError:
+            raise WatchError("invalid listing text") from None
         if ident in out:
             raise WatchError("duplicate ID in board snapshot")
         if capture is not None:
@@ -184,10 +197,28 @@ def priority_order(rows, prefer_india):
     return sorted(rows, key=rank)
 
 
+def alert_text(row, board, company, evidence):
+    labels = market.segment(
+        {**dict(row), "source": board, "company": company}, evidence=evidence
+    )
+    date = (
+        _stamp(row["published"])
+        if row["published"] is not None
+        else "unknown; first appearance only"
+    )
+    return (
+        f"{company} | {row['title']}\n{labels['market_label']} | "
+        f"{', '.join(labels['company_tags'])}\n{row['location']}\n"
+        f"First observed: {_stamp(row['first_seen'])}\nEmployer publication: "
+        f"{date}\n{row['url']}\nCheck level and eligibility before applying."
+    )
+
+
 def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evidence,
-          *, prefer_india=False, include_delayed=False):
+          *, prefer_india=False, include_delayed=False, observe_only=False,
+          cooldown_key=None, observation_clock=None):
     preferences, _ = search_settings(search_preferences_path())
-    platform = board.partition(":")[0]
+    platform = cooldown_key or board.partition(":")[0]
     # Persist the claim before I/O, so overlapping scheduler invocations skip.
     db.execute("BEGIN IMMEDIATE")
     prev = db.execute("SELECT * FROM priority_boards WHERE board=?", (board,)).fetchone()
@@ -211,15 +242,25 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
             db.execute(
                 """INSERT INTO priority_limits VALUES (?,?) ON CONFLICT(platform)
                           DO UPDATE SET until_at=max(until_at,excluded.until_at)""",
-                (platform, now + max(interval, _pause(exc.retry_after, now))),
+                (platform, (int(observation_clock()) if observation_clock else now)
+                 + max(interval, min(_pause(exc.retry_after, now), 2**34))),
             )
         raise WatchError(f"{board} rate limited. Cooldown saved.") from None
     except Exception as exc:
         raise WatchError(
             f"{board} check failed ({type(exc).__name__}). Prior snapshot kept."
         ) from None
+    if observation_clock is not None:
+        now = int(observation_clock())
     previous = prev["last_ok"] if prev else None
-    baseline = previous is None or now - previous > max(DAY, 2 * interval)
+    gap_limit = max(DAY, 2 * interval)
+    if (observe_only and interval < DAY and previous is not None
+            and prev["next_poll"] == previous + DAY):
+        # The first monitor check after a daily watch is already at least
+        # one day later. Keep the previous cadence's gap tolerance for that
+        # transition only. Never shorten a claim or relax posting freshness.
+        gap_limit = 2 * DAY
+    baseline = previous is None or now - previous > gap_limit
     with db:
         db.execute("UPDATE priority_posts SET live=0 WHERE board=?", (board,))
         pending = {r["ident"]: r for r in db.execute("""
@@ -268,6 +309,10 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
     lines = [
         f"{board} | {'baseline saved silently' if baseline else 'checked'} | {len(rows)} listings"
     ]
+    if observe_only:
+        # The monitor drains the persisted ready/undated rows independently of
+        # fetches. No delivery can precede the durable snapshot commit.
+        return lines
     candidates = db.execute(
         """SELECT * FROM priority_posts WHERE board=? AND live=1
              AND state IN ('ready','undated') ORDER BY first_seen DESC,ident""",
@@ -275,20 +320,7 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
     ).fetchall()
     sent = 0
     for row in priority_order(candidates, prefer_india):
-        labels = market.segment(
-            {**dict(row), "source": board, "company": company}, evidence=evidence
-        )
-        date = (
-            _stamp(row["published"])
-            if row["published"] is not None
-            else "unknown; first appearance only"
-        )
-        text = (
-            f"{company} | {row['title']}\n{labels['market_label']} | "
-            f"{', '.join(labels['company_tags'])}\n{row['location']}\n"
-            f"First observed: {_stamp(row['first_seen'])}\nEmployer publication: "
-            f"{date}\n{row['url']}\nCheck level and eligibility before applying."
-        )
+        text = alert_text(row, board, company, evidence)
         lines.append(text)
         if not send or (row["state"] == "undated" and not undated) or sent >= MAX_SEND:
             continue
@@ -323,8 +355,20 @@ def _resolve(db, board, ident, accepted):
                        ELSE 'ready' END WHERE board=? AND ident=? AND state='uncertain'""",
             (accepted, board, ident),
         ).rowcount
-    if not n:
-        raise WatchError("No uncertain delivery matches that board and posting.")
+        if not n:
+            raise WatchError("No uncertain delivery matches that board and posting.")
+        # The local monitor and the standalone watcher share this queue. Resolve
+        # both records together so a released job is eligible for a fresh claim.
+        if not config.hosted() and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='monitor_receipts'"
+        ).fetchone():
+            if accepted:
+                db.execute("""UPDATE monitor_receipts SET accepted_at=?
+                    WHERE board=? AND ident=? AND accepted_at IS NULL""",
+                           (int(time.time()), board, ident))
+            else:
+                db.execute("""DELETE FROM monitor_receipts
+                    WHERE board=? AND ident=? AND accepted_at IS NULL""", (board, ident))
     return "Delivery state updated. No alert sent."
 
 

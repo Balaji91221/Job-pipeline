@@ -14,6 +14,9 @@ form{padding:20px;background:var(--wash);border-radius:8px}.fields{display:flex;
 <a class="skip" href="#main">Skip to schedules</a><!-- WORKSPACE -->
 <main id="main">
 <header class="heading"><div><h1>Collection schedules</h1><p>Choose which sources RoleTrail checks while your computer is running.</p></div><a class="action" href="/settings/connections">Account setup</a></header>
+<nav class="tabs" aria-label="Collection">
+  <a href="/collection" aria-current="page">Schedules</a><a href="/monitor">Priority monitor</a>
+</nav>
 <p id="status" role="status">Reading schedules…</p><button id="retry" type="button" hidden>Retry</button>
 <div id="schedules" class="schedules" aria-label="Sources"></div>
 <form id="editor" hidden><h2 id="title" tabindex="-1"></h2><p id="help"></p>

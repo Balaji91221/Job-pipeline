@@ -76,6 +76,11 @@ class JobPosting:
                                      self.board_posting_id or self.req_id)
         if not identity and self.source == "unstop":
             identity = unstop_identity(self.url, self.board_posting_id)
+        if not identity and self.source.startswith("page:") and self.board_posting_id:
+            # Stable listing IDs from an owner-approved career page. A page is
+            # discovery evidence, never the authority for an overlapping ATS job.
+            key = self.source + "\0" + self.board_posting_id
+            return "page:" + hashlib.sha256(key.encode()).hexdigest()[:32]
         return identity or self.legacy_fingerprint
 
 
