@@ -56,7 +56,7 @@ def test_monitor_is_linked_read_only_and_distinguishes_publication(local, report
     assert result.status_code == 200
     assert result.headers["cache-control"] == "no-store"
     for expected in (
-        'href="/collection"', 'data-screen="collection"', "Running", "Every 15 min",
+        'href="/collection"', 'data-screen="monitor"', "Running", "Every 15 min",
         "01 Jan, 05:30:00", "IST", "Last successful check", "Next poll", "01 Jan, 05:43:00",
         "1 pending · 5 sent", "First detected", "01 Jan, 05:28:00", "Published",
         "01 Jan, 05:23:00", "Sent to Telegram", "01 Jan, 05:28:02", "Engineer &lt;L2&gt;", "Sample &amp; Co",
@@ -165,6 +165,8 @@ def test_monitor_browser_fit_and_refresh(local, report, chromium):
     def serve(route):
         if route.request.url == LOCAL + "/monitor" and route.request.method == "GET":
             route.fulfill(status=200, content_type="text/html", body=page_html)
+        elif route.request.url.startswith(LOCAL + "/") and route.request.resource_type == "font":
+            route.fulfill(status=204)
         else:
             unexpected.append(route.request.url)
             route.abort()
@@ -177,7 +179,7 @@ def test_monitor_browser_fit_and_refresh(local, report, chromium):
         page.goto(LOCAL + "/monitor")
         assert page.get_by_role("link", name="Review draft").get_attribute("href") == "/resume?job=sample-123"
         assert page.get_by_role("link", name="Employer posting").get_attribute("target") == "_blank"
-        page.locator("summary").click()
+        page.locator("main summary").click()
         for width in (375, 1366, 320):
             page.set_viewport_size({"width": width, "height": 840})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -193,6 +195,6 @@ def test_monitor_browser_fit_and_refresh(local, report, chromium):
         page_html = changed
         auto.check()
         playwright.expect(page.locator("#snapshot .state")).to_have_text("Heartbeat overdue")
-        assert page.locator("details").is_visible() and page.locator("details").evaluate("e => e.open")
+        assert page.locator("main details").is_visible() and page.locator("main details").evaluate("e => e.open")
         assert not unexpected and not errors
         browser.close()

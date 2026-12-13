@@ -125,7 +125,7 @@ def _packet(conn, vacancy, settings):
     if resume_workspace.posting_changed(vacancy, version):
         raise HTTPException(409, "The employer posting changed. Check the current description in Résumé Studio, "
                                  "then prepare and approve a new version before sending.")
-    pdf, problem = resume_workspace._reviewed_pdf(version["draft"])
+    pdf, problem = resume_workspace.version_pdf(version)
     if problem:
         raise HTTPException(409, problem)
     title = " ".join(vacancy["title"].split())
@@ -223,6 +223,11 @@ def _record_acceptance(conn, row, wording):
 
 @router.post("/send", dependencies=[Depends(_local_write)])
 def send(payload: Send):
+    return _deliver(payload)
+
+
+def _deliver(payload: Send, *, authorize=None):
+    """Reserve once before SMTP. A worker must authorize under this same lock."""
     settings = _settings()
     if not settings:
         raise HTTPException(409, "Enable application SMTP and configure your sending account in the owner workspace.")
@@ -232,6 +237,8 @@ def send(payload: Send):
         conn.execute(_SCHEMA)
         vacancy = catalog._lookup(conn, payload.job)
         existing = existing_receipt(conn, vacancy)
+        if authorize and existing:
+            raise HTTPException(409, "An email attempt already exists. Review its receipt in Applications.")
         if existing and existing["status"] != "refused":
             return existing
         packet, pdf = _packet(conn, vacancy, settings)
@@ -239,6 +246,8 @@ def send(payload: Send):
             raise HTTPException(409, "The email application changed. Preview its current details again.")
         app = _tracker_for_delivery(conn, vacancy)
         prior = conn.execute("SELECT * FROM application_email_receipts WHERE app=?", (app,)).fetchone()
+        if authorize and prior:
+            raise HTTPException(409, "Check the existing delivery receipt in Applications.")
         if prior and prior["state"] != "refused":
             return _receipt(prior)
         application = tracker.row(conn, app)
@@ -257,6 +266,8 @@ def send(payload: Send):
         except (ValueError, UnicodeError, TypeError):
             raise HTTPException(422, "The application message could not be prepared. Review the job title and résumé.") from None
         started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if authorize:
+            authorize(conn, vacancy, packet, app, message_id, started)
         conn.execute("INSERT OR IGNORE INTO tracker_files VALUES(?,?)", (packet["sha"], pdf))
         conn.execute("""INSERT INTO application_email_receipts VALUES(?, 'reserved', ?,?,?,?,?,?,?,?)
             ON CONFLICT(app) DO UPDATE SET state='reserved',preview=excluded.preview,

@@ -2,30 +2,79 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Priority monitor · RoleTrail</title>
-<!-- THEME -->
 <style>/* SHARED */
 /* STYLE */</style>
 </head><body>
 <a class="skip" href="#main">Skip to monitor</a><!-- WORKSPACE -->
 <main id="main">
   <header class="heading">
-    <div><h1>Priority monitor</h1><p>Track selected employer boards on this computer.</p></div>
-    <a class="action" href="/monitor">Refresh status</a>
+    <div><h1>Priority monitor</h1><p>Watch selected employers and review changes to matching roles.</p></div>
+    <div class="monitor-actions">
+      <a class="action" href="/monitor">Refresh status</a>
+      <button id="coverage" type="button" class="primary" aria-haspopup="dialog">Edit coverage</button>
+    </div>
   </header>
   <nav class="tabs" aria-label="Collection">
     <a href="/collection">Schedules</a><a href="/monitor" aria-current="page">Priority monitor</a>
   </nav>
-  <label id="updates" hidden><input type="checkbox" checked> Refresh status every 30 seconds</label>
+  <div class="line">
+    <label id="updates" hidden><input type="checkbox" checked> Refresh status every 30 seconds</label>
+    <a class="source-link" href="/connections#links">Import social links</a>
+  </div>
   <p id="notice" role="status" class="warning"></p>
+  <p id="saved" role="status"></p>
   <div id="snapshot"><!-- SNAPSHOT --></div>
   <details>
     <summary>Local startup commands</summary>
-    <p>Activate the project environment and open a terminal in the project folder.</p>
+    <p>Activate the Python environment in the project folder. The worker needs an awake computer or a persistent private host.</p>
     <p>Check settings</p><code>python -m jobfinder.monitor check</code>
-    <p>Send a test message to your private Telegram chat</p><code>python -m jobfinder.monitor test-alert</code>
+    <p>Start a continuous preview without sending alerts</p><code>python -m jobfinder.monitor run --preview</code>
+    <p>Send a real test message to your private Telegram chat</p><code>python -m jobfinder.monitor test-alert</code>
     <p>Start the monitor and keep the terminal open</p><code>python -m jobfinder.monitor run</code>
-    <p>By default, the monitor sends alerts when Telegram is configured. Otherwise it runs in preview mode.</p>
+    <p>Auto mode sends alerts when Telegram is configured. To collect permitted social and mail leads, configure <a href="/collection">Schedules</a> and add <code class="inline">--with-collection</code> to a continuous run.</p>
   </details>
+  <dialog id="coverage-dialog" aria-labelledby="config-title">
+    <div class="line">
+      <h2 id="config-title">Monitor coverage</h2>
+      <button type="button" id="close-coverage">Close</button>
+    </div>
+    <p id="load-settings" role="status"></p>
+    <form id="coverage-form" hidden>
+      <p>Changes take effect when you restart the worker. The first check of each new board is silent.</p>
+      <div class="config-grid">
+        <label>Match scope
+          <select name="scope">
+            <option value="profile">Saved profile</option>
+            <option value="bengaluru_tech">Bengaluru tech · all levels</option>
+          </select>
+        </label>
+        <label>Delivery
+          <select name="delivery">
+            <option value="preview">Preview only</option>
+            <option value="auto">Telegram if configured</option>
+            <option value="telegram">Require Telegram</option>
+          </select>
+        </label>
+      </div>
+      <p id="scope-note"></p>
+      <label class="config-check"><input type="checkbox" name="prepare"> Save matches and prepare drafts when possible</label>
+      <label class="config-check"><input type="checkbox" name="change_alerts"> Send changes for previously alerted roles to Telegram</label>
+      <p id="delivery-note"></p>
+      <div class="line board-toolbar">
+        <label for="find-board" id="selection-count"></label>
+        <label class="config-check"><input id="selected-only" type="checkbox"> Selected only</label>
+      </div>
+      <input id="find-board" type="search" aria-label="Search employers or boards" placeholder="Search employers or boards">
+      <div class="board-list" role="group" aria-label="Employer board intervals"></div>
+      <p id="board-empty" hidden>No boards match. Clear your search or show all employers.</p>
+      <p>Use 1–1,440 minutes per board, within each source’s limits. Provider cooldowns override shorter intervals.</p>
+      <div class="line form-end">
+        <button type="button" id="select-boards">Add visible boards</button>
+        <button type="submit" class="primary">Save coverage</button>
+      </div>
+      <p id="config-error" class="warning" role="alert"></p>
+    </form>
+  </dialog>
 </main>
 <script>/* LOGIC */</script>
 </body></html>

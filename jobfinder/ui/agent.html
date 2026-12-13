@@ -13,9 +13,13 @@
     <header class="agent-header">
       <div>
         <h1>Agent team</h1>
-        <p>Choose a job, delegate a task and review the result.</p>
+        <p>Delegate work and inspect the result of each run.</p>
       </div>
-      <a class="button secondary" href="/jobs">Browse jobs <span aria-hidden="true">↗</span></a>
+      <div class="agent-links">
+        <a class="button secondary" href="/collection">Schedules</a>
+        <a class="button secondary" href="/approvals">Approvals</a>
+        <a class="button primary" href="/jobs">Browse jobs <span aria-hidden="true">→</span></a>
+      </div>
     </header>
 
     <p id="state-status" class="notice" role="status">Loading your workspace…</p>
@@ -27,7 +31,7 @@
 
     <div class="team-top">
       <section class="manager-panel" aria-labelledby="manager-heading">
-        <h2 id="manager-heading">Team manager</h2>
+        <h2 id="manager-heading">Next task</h2>
         <p id="manager-recommendation" role="status">Checking the next task…</p>
         <p id="manager-detail"></p>
         <div class="manager-actions">
@@ -35,7 +39,7 @@
           <button id="manager-cycle" class="button secondary" type="button" disabled aria-describedby="cycle-help">Run review cycle</button>
           <a href="#specialists">Choose a specialist</a>
         </div>
-        <p class="cycle-help" id="cycle-help">The cycle checks progress after each task and stops when it needs your review.</p>
+        <p class="cycle-help" id="cycle-help">A review cycle pauses when a task needs your input.</p>
       </section>
       <section class="panel job-panel" id="choose-job" aria-labelledby="job-heading">
         <h2 id="job-heading">Current job</h2>
@@ -72,12 +76,28 @@
     </section>
 
     <section id="specialists" aria-labelledby="team-heading" tabindex="-1">
-      <div class="team-section-head"><h2 id="team-heading">Specialists</h2><a href="#team-history">Run history</a></div>
+      <div class="team-section-head">
+        <h2 id="team-heading">Specialists</h2>
+        <div class="team-tools">
+          <select id="specialist-filter" aria-label="Filter specialists by status">
+            <option value="all">All statuses</option>
+            <option value="ready">Ready</option>
+            <option value="attention">Needs attention</option>
+            <option value="running">Running</option>
+            <option value="failed">Failed or blocked</option>
+            <option value="completed">Completed</option>
+          </select>
+          <a href="#team-history">Run history ↓</a>
+        </div>
+      </div>
       <div id="team-error" class="notice error" hidden>
         <p id="team-error-message" role="alert"></p>
         <button id="team-reload" class="button secondary" type="button">Reload team</button>
       </div>
+      <div id="team-columns" aria-hidden="true" hidden><span>Specialist</span><span>Status</span><span>Current task</span><span>Actions</span></div>
       <ul id="agent-cards" class="agent-cards"></ul>
+      <p id="team-empty" class="notice" role="status" hidden></p>
+      <p id="checked-at" class="help" role="status"></p>
     </section>
 
     <section id="team-history" class="panel team-history" aria-labelledby="history-heading" tabindex="-1">

@@ -1,5 +1,7 @@
-"""One local navigation component, rendered without a CDN or client-side router."""
+"""Shared navigation, appearance and quick search in each server-rendered screen."""
 
+import base64
+import hashlib
 from html import escape
 from pathlib import Path
 
@@ -8,31 +10,29 @@ from .hosted_access import is_hosted
 _UI = Path(__file__).with_name("ui")
 STYLE = (_UI / "workspace.css").read_text(encoding="utf-8")
 _NAV = (_UI / "workspace.html").read_text(encoding="utf-8")
-THEME_HEAD = """<script data-workspace-theme>
-(() => {
-  const apply = value => {
-    document.documentElement.dataset.theme = value === 'dark' ? 'dark' : 'light';
-  };
-  try { apply(localStorage.getItem('roletrail-theme')); } catch { apply('light'); }
-  window.addEventListener('storage', event => {
-    if (event.key === 'roletrail-theme' || event.key === null) apply(event.newValue);
-  });
-})();
-</script>"""
+_SCRIPT = (_UI / "workspace.js").read_text(encoding="utf-8")
+_THEME = (_UI / "theme.js").read_text(encoding="utf-8")
+THEME_HEAD = '<script data-workspace-theme>' + _THEME + '</script>'
+# The paste/import preview admits just the two immutable shared scripts.
+SHELL_HASHES = " ".join(
+    "'sha256-" + base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii") + "'"
+    for script in (_THEME, _SCRIPT)
+)
 
 
 def navigation(active: str) -> str:
-    """Each link has one stable key. The catalog updates its current feed in-place."""
+    """Keep the current feed link available for catalog navigation."""
     html = _NAV.replace('data-page="' + escape(active) + '"', 'aria-current="page"', 1)
-    mode = "Private cloud workspace" if is_hosted() else "Local workspace"
-    return html.replace("<!-- PAGE -->", escape(active)).replace("<!-- WORKSPACE MODE -->", mode)
+    hosted = is_hosted()
+    if hosted:
+        html = html.partition("<!-- LOCAL -->")[0] + html.partition("<!-- END LOCAL -->")[2]
+    mode = "Private cloud workspace" if hosted else "Local workspace"
+    expanded = active in {"autofill", "outreach", "leads", "markets", "setup"}
+    return (html.replace("<!-- PAGE -->", escape(active)).replace("<!-- WORKSPACE MODE -->", mode)
+            .replace("<!-- EXPAND -->", " open" if expanded else "") + "<script data-rt-shell>" + _SCRIPT + "</script>")
 
 
 def workspace(markup: str, active: str) -> str:
     """Call on a trusted page template before substituting user-supplied data."""
-    # Existing screens own their theme initialization. Opt in only pages whose
-    # surfaces use the shared palette; legacy light-only screens stay unchanged.
-    if active in {"resume", "autofill", "status"}:
-        markup = markup.replace("<head>", "<head>" + THEME_HEAD, 1)
-    return (markup.replace("</head>", f"<style>{STYLE}</style></head>", 1)
+    return (markup.replace("</head>", f"{THEME_HEAD}<style>{STYLE}</style></head>", 1)
             .replace("<!-- WORKSPACE -->", navigation(active), 1))

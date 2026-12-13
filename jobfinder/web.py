@@ -27,6 +27,8 @@ from .advisor_review import require_current_job as _require_current_job
 from .agent_cycle import router as agent_cycle_router
 from .agent_screen import router as agent_screen_router
 from .agent_team import router as agent_team_router
+from .approvals import router as approvals_router
+from .work_inbox import router as work_inbox_router
 from .autofill import router as autofill_router
 from .autofill_screen import router as autofill_screen_router
 from .browser_assistant import router as browser_assistant_router
@@ -66,6 +68,8 @@ app.include_router(workflow_agent_router)
 app.include_router(agent_screen_router)
 app.include_router(agent_cycle_router)
 app.include_router(agent_team_router)
+app.include_router(approvals_router)
+app.include_router(work_inbox_router)
 app.include_router(autofill_router)
 app.include_router(autofill_screen_router)
 app.include_router(browser_assistant_router)
@@ -84,6 +88,14 @@ app.include_router(market_router)
 app.include_router(source_status_router)
 app.include_router(build_profile_router())
 app.include_router(tracker_router)
+
+
+@app.get("/assets/fonts/{font}", include_in_schema=False)
+def workspace_font(font: str):
+    if font not in {"inter.woff2", "geist-mono.woff2"}:
+        raise HTTPException(status_code=404)
+    return FileResponse(Path(__file__).parent / "ui" / "fonts" / font, media_type="font/woff2",
+                        headers={"Cache-Control": "private, max-age=604800"})
 
 
 _AUTHORITY = re.compile(r"(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?", re.I | re.ASCII)
@@ -161,7 +173,10 @@ async def private_workspace(request: Request, call_next):
         if response is None:
             response = gmail_callback(request) if google_return else await call_next(request)
 
-    response.headers["Cache-Control"] = "no-store"
+    if request.url.path.startswith("/assets/fonts/") and response.status_code == 200:
+        response.headers["Cache-Control"] = "private, max-age=604800"
+    else:
+        response.headers["Cache-Control"] = "no-store"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     response.headers.setdefault("Referrer-Policy", "same-origin")
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -816,7 +831,7 @@ _PAGE = r"""<!doctype html>
   .site-nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
   .site-nav a{display:inline-block;padding:6px 9px;color:var(--muted);
               text-decoration:none;border-radius:6px}
-  .site-nav a:hover,.site-nav a[aria-current="page"]{color:var(--navy);background:#f1f2f4}
+  .site-nav a:hover,.site-nav a[aria-current="page"]{color:var(--navy);background:var(--rt-soft)}
   .site-nav strong{margin-right:12px;font-size:1.15rem;letter-spacing:-.04em}
   .site-nav strong a{padding-left:0;color:var(--navy)}
   .tab-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -827,7 +842,7 @@ _PAGE = r"""<!doctype html>
   nav{display:flex;gap:4px;flex-wrap:wrap}
   nav button{background:none;border:0;border-radius:6px;color:var(--muted);
              padding:7px 10px;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
-  nav button:hover,nav button.on{background:#edf0f4;color:var(--navy)}
+  nav button:hover,nav button.on{background:var(--rt-active);color:var(--navy)}
   nav button.on{font-weight:650}
   nav button b{font-weight:inherit}
   nav .tight{display:none}
@@ -850,10 +865,10 @@ _PAGE = r"""<!doctype html>
        font:inherit;font-size:13px;font-weight:600;padding:7px 12px;cursor:pointer;
        border:1px solid var(--control);background:var(--surface);
        color:var(--navy);border-radius:8px;text-decoration:none}
-  .act:hover{background:#f1f2f4}
+  .act:hover{background:var(--rt-soft)}
   .act:disabled{opacity:.55;cursor:default}
-  .act.primary{background:var(--navy);border-color:var(--navy);color:#fff}
-  .act.primary:hover{background:#25334b}
+  .act.primary{background:var(--navy);border-color:var(--navy);color:var(--rt-action-text)}
+  .act.primary:hover{background:var(--rt-action-hover)}
 
   .group{margin-top:34px}
   .group > h2{margin:0 0 2px;font-size:15px;font-weight:600;
@@ -921,7 +936,7 @@ _PAGE = r"""<!doctype html>
   a.go{font-size:13px;font-weight:500;color:var(--ink);text-decoration:none;
        border:1px solid var(--ink);padding:3px 10px;border-radius:6px;
        white-space:nowrap}
-  a.go:hover{background:var(--ink);color:#fff}
+  a.go:hover{background:var(--ink);color:var(--rt-action-text)}
   .go.off{font-size:13px;color:var(--muted);border:1px dashed var(--rule);
           padding:3px 10px;border-radius:6px}
   a.open{font-size:13px;color:var(--ink);text-decoration:none;

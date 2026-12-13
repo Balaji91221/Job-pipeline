@@ -1,6 +1,6 @@
 # Get a job alert while the dashboard is closed
 
-Use one **always-on Docker worker** for the real job search. Use **Windows** to explore the dashboard, try the workflow or run it on an awake machine. Both modes use the same worker. A laptop that sleeps cannot keep checking. Each installation has its own history. Keep Telegram delivery active on one installation only.
+Use an [awake Windows computer or private Linux host without Docker](monitor-no-docker.md) for continuous monitoring. A Docker worker is also available on compatible hosts. A laptop that sleeps cannot keep checking. Each installation has its own history. Keep Telegram delivery active on one installation only.
 
 ## Start with five employers
 
@@ -22,11 +22,13 @@ A posting visible at 09:00:20 on a board checked at 09:00 and 09:01 would be det
 2. **Write your master once.** Create `private/priority-master.txt` in the checkout for your worker. Save verified UTF-8 plain text under 45,000 characters, with positions and dates on their own lines and one achievement per line starting with a hyphen and a space. The worker can save jobs without a master. No ICA key is necessary.
 3. **Connect your private phone.** Follow the [worker setup](monitor-hosting.md). Run `check` and confirm the mode says `telegram`, use `test-alert` and check your phone. Start the continuous worker and confirm all selected boards have a last successful check. Use `preview` on your second machine.
 4. **Open a fresh alert.** The message includes the employer link, role, location and available timestamps. Open the employer form immediately. In [Priority monitor](http://127.0.0.1:8765/monitor), select **Review draft** or **Review match** for captured jobs. Changes appear on refresh. For a headless server, use the private dashboard instructions below.
-5. **Review and submit.** The worker runs local résumé preparation independently of delivery. Eligible, complete postings can produce an unapproved draft using existing evidence. Confirm availability, seniority, location, sponsorship and the final PDF. Submit through the employer's form and record the application in the tracker. No application or recruiter message is sent automatically.
+5. **Review and submit.** The worker runs local résumé preparation independently of delivery. Eligible, complete postings can produce an unapproved draft using existing evidence. Confirm availability, seniority, location, sponsorship and the final PDF. Submit through the employer's form and record the application in the tracker. Only the optional authorized application worker can send a queued application by email.
 
 **First check is silent.** Run one normal catalog scan to inspect jobs already open. The worker alerts on newly observed matching IDs after its first complete snapshot. Known publication dates must be within the past 24 hours. Missing dates are labeled as first appearances. An old posting can surface without a reliable timestamp. A long outage can trigger a new baseline. The monitor honors existing watch reservations, including a prior daily schedule that can delay the first check by almost a day. Check **Next poll** before assuming coverage.
 
 ## Customize the shortlist
+
+Use **Priority monitor → Edit coverage** to select boards, change intervals, switch to all-level Bengaluru tech discovery or enable [posting change alerts](monitor-no-docker.md). Restart the worker to apply saved changes.
 
 In an activated Python environment, run `python -m jobfinder.monitor boards`. Docker users can run `roletrail_worker run --rm monitor boards` after the hosting setup. The included registry has 93 board identifiers. Only the selected boards are monitored. Availability of a listing and coverage of a company can change independently.
 

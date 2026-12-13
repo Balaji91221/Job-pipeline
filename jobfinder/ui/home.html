@@ -6,12 +6,7 @@
   <meta name="theme-color" content="#fafafa">
   <title>Review queue · RoleTrail</title>
   <style>/* HOME_STYLE */</style>
-  <script>
-    try {
-      if (localStorage.getItem('roletrail-theme') === 'dark') document.documentElement.dataset.theme = 'dark';
-    } catch {}
-  </script>
-</head>
+  </head>
 <body>
   <svg class="sprite" aria-hidden="true">
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><rect x="14.5" y="14.5" width="6" height="6" rx="1"/></symbol>
@@ -41,10 +36,11 @@
 
     <div class="workspace-body">
       <header class="topbar">
+        <div class="trail"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg>Workspace <span>/</span> <strong>Home</strong></div>
         <form class="global-search" action="/jobs" method="get" role="search" aria-label="Search all jobs">
           <input type="hidden" name="view" value="all">
           <label for="global-search"><svg class="icon"><use href="#i-search"/></svg><span class="visually-hidden">Search all jobs and companies</span></label>
-          <input id="global-search" name="q" type="search" maxlength="150" placeholder="Search all jobs">
+          <input id="global-search" name="q" type="search" maxlength="150" placeholder="Search all jobs and companies">
           <button class="search-submit" type="submit" aria-label="Search all jobs"><svg class="icon"><use href="#i-arrow"/></svg></button>
         </form>
         <nav class="mobile-discovery" aria-label="Job lists">
@@ -112,6 +108,22 @@
           </div>
 
           <div class="side-stack">
+            <section class="next-card" id="next-steps" aria-labelledby="next-title">
+              <div class="card-heading">
+                <h2 id="next-title">Up next</h2>
+                <a class="text-link" href="/approvals">Approvals <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+              </div>
+              <div class="brief">
+                <h3 id="brief-title">Loading your next step…</h3>
+                <p id="brief-description"></p>
+                <div class="brief-actions">
+                  <a id="brief-link" class="text-link" href="/profile" hidden></a>
+                  <button id="brief-action" class="text-button" type="button" hidden></button>
+                  <a class="text-link brief-feed" href="/jobs">Jobs for you <svg class="icon"><use href="#i-arrow"/></svg></a>
+                </div>
+              </div>
+              <div id="next-list" class="next-list" aria-busy="true"><p class="card-note">Loading next steps…</p></div>
+            </section>
             <section class="inbox-section" aria-labelledby="inbox-title">
               <div class="card-heading">
                 <h2 id="inbox-title"><a href="/leads#signals">Research inbox</a></h2>
@@ -126,19 +138,6 @@
               <p id="source-settings" hidden></p>
             </section>
 
-            <section class="next-card" id="next-steps" aria-labelledby="next-title">
-              <div class="card-heading"><h2 id="next-title">Up next</h2></div>
-              <div class="brief">
-                <h3 id="brief-title">Loading your next step…</h3>
-                <p id="brief-description"></p>
-                <div class="brief-actions">
-                  <a id="brief-link" class="text-link" href="/profile" hidden></a>
-                  <button id="brief-action" class="text-button" type="button" hidden></button>
-                  <a class="text-link brief-feed" href="/jobs">Jobs for you <svg class="icon"><use href="#i-arrow"/></svg></a>
-                </div>
-              </div>
-              <div id="next-list" class="next-list" aria-busy="true"><p class="card-note">Loading next steps…</p></div>
-            </section>
             <section class="sources-card" id="source-health" aria-labelledby="sources-title">
               <div class="card-heading"><h2 id="sources-title">Employer scans</h2><span id="source-state" class="source-state">Loading</span></div>
               <div id="source-detail" class="source-detail" aria-live="polite" aria-busy="true"></div>

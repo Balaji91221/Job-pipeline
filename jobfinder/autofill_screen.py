@@ -51,7 +51,7 @@ def _resume_action(row, version):
         return "<p>The employer posting changed. Check the current description and prepare a new draft.</p>"
     if not version["approved_at"]:
         return "<p>Review the latest draft before attaching a résumé.</p>"
-    _, problem = resume_workspace._reviewed_pdf(version["draft"])
+    _, problem = resume_workspace.version_pdf(version)
     if problem:
         return f'<p>PDF unavailable. {escape(problem)}</p>'
     ident = version["id"]

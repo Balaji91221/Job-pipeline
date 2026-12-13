@@ -56,6 +56,21 @@
     return link;
   }
 
+  const filter = $('#specialist-filter');
+  function filterCards() {
+    const states = {attention:['needs_input','waiting','review','blocked','failed'], failed:['blocked','failed']};
+    const wanted = states[filter.value] || [filter.value];
+    let count = 0;
+    for (const row of cards.children) {
+      row.hidden = filter.value !== 'all' && !wanted.includes(row.querySelector('[data-status]').dataset.status);
+      if (!row.hidden) count++;
+    }
+    $('#team-columns').hidden = !count;
+    $('#team-empty').hidden = count > 0 || !team;
+    $('#team-empty').textContent = 'No specialists match that status.';
+  }
+  filter.addEventListener('change', filterCards);
+
   function renderCards(agents) {
     cards.replaceChildren(...agents.map(agent => {
       const item = document.createElement('li');
@@ -63,9 +78,8 @@
       const header = textNode('div', '', 'card-header');
       const status = textNode('span', statusLabel(agent.status), 'team-status');
       status.dataset.status = agent.status;
-      header.append(textNode('h3', agent.name), status);
-      item.append(header, textNode('p', agent.description));
-      if (agent.detail) item.append(textNode('p', agent.detail, 'card-detail'));
+      header.append(textNode('h3', agent.name), textNode('p', agent.description));
+      item.append(header, status, textNode('p', agent.detail || 'No current task', 'card-detail'));
       const actions = textNode('div', '', 'card-actions');
       if (agent.status === 'ready') {
         const run = textNode('button', agent.action, 'button secondary');
@@ -135,11 +149,16 @@
       $('#manager-detail').textContent = recommendation ? recommendation.detail || recommendation.description : '';
       manager.textContent = recommendation?.status === 'ready' ? 'Delegate next task' : 'Review next task';
       renderCards(data.agents);
+      filterCards();
+      const time = new Date().toLocaleTimeString(undefined, {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      $('#checked-at').textContent = 'Status checked ' + time + ' · ' + data.agents.length + ' specialists';
       renderHistory(data.history, data.agents);
     } catch (error) {
       if (controller.signal.aborted) return;
       team = null;
       cards.replaceChildren();
+      filterCards();
+      $('#checked-at').textContent = '';
       $('#manager-recommendation').textContent = 'Team unavailable';
       $('#manager-detail').textContent = '';
       $('#team-error-message').textContent = error.message;

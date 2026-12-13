@@ -1,8 +1,8 @@
 # Keep RoleTrail checking for jobs
 
-Use **Windows Task Scheduler** if your PC stays awake and signed in. For checks while the laptop is asleep, use **Docker Compose on one always-on Linux host** with persistent local storage. Keep Vercel for the hosted web app. This worker maintains its own local SQLite history and cannot sync it to a separate Vercel database.
+Use **Windows Task Scheduler** if your PC stays awake and signed in. For checks while the laptop is asleep, use [one private Linux host without Docker](monitor-no-docker.md) or Docker Compose with persistent local storage. Keep Vercel for the hosted web app. This worker maintains its own local SQLite history and cannot sync it to a separate Vercel database.
 
-Choose one launcher. Stop any foreground monitor, overlapping `jobfinder.watch` schedules and duplicate alert senders before switching. The first successful check of a new board establishes a silent baseline. Later checks detect additions at the configured interval, subject to network delays and provider cooldowns. The worker never submits an application.
+Choose one launcher. Stop any foreground monitor, overlapping `jobfinder.watch` schedules and duplicate alert senders before switching. The first successful check of a new board establishes a silent baseline. Later checks detect additions at the configured interval, subject to network delays and provider cooldowns. The default monitor never submits an application. Read [optional background work](monitor-no-docker.md#optional-background-work) before enabling any additional services.
 
 ## Choose how to receive alerts
 

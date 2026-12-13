@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}} · RoleTrail</title>
+<style>/* STYLE */</style>
+</head>
+<body data-work="{{PAGE}}">
+<!-- WORKSPACE -->
+<main class="wi" id="wi-main">
+  <header class="wi-top">
+    <h1>{{TITLE}}</h1>
+    <div class="wi-actions">
+      <button id="wi-refresh" title="Refresh" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6m6 0a8 8 0 1 0 0 5"/></svg>
+      </button>
+      <a href="/connections" class="wi-inbox">Sources</a>
+      <a href="/outreach" class="wi-crm">Outreach</a>
+      <button class="wi-primary" id="wi-add">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="wi-inbox">Add posts</span><span class="wi-crm">Add contact</span>
+      </button>
+    </div>
+  </header>
+  <div id="wi-tabs" role="group" aria-label="Views"></div>
+  <div class="wi-tools">
+    <label class="wi-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+      <input type="search" id="wi-q" aria-label="Search {{TITLE}}" placeholder="Search {{TITLE}}" autocomplete="off">
+    </label>
+    <select id="wi-sort" aria-label="Sort records">
+      <option value="new">Newest first</option><option value="old">Oldest first</option>
+      <option value="name">Name A–Z</option>
+    </select>
+  </div>
+  <div id="wi-message" role="status"></div>
+  <div id="wi-list" aria-busy="true">
+    <p class="wi-placeholder" role="status">Loading records…</p>
+  </div>
+  <footer class="wi-foot">
+    <span id="wi-count" aria-live="polite"></span>
+    <div class="wi-actions" id="wi-pages" hidden>
+      <button id="wi-prev">Previous</button><button id="wi-next">Next</button>
+    </div>
+  </footer>
+  <p class="wi-note wi-inbox">Checks workspace records every minute while open. Shows due follow-ups and up to 250 unreviewed leads. <a href="/leads#signals">All research leads</a></p>
+  <p class="wi-note wi-crm">Companies are grouped by name across contacts, applications and outreach. <a href="/leads">Research companies</a></p>
+  <noscript>Enable JavaScript to view and update these records.</noscript>
+</main>
+<dialog class="wi wi-panel" id="wi-detail" aria-labelledby="wi-heading">
+  <div class="wi-top">
+    <h2 id="wi-heading"></h2>
+    <button id="wi-close" aria-label="Close details" autofocus>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div id="wi-body"></div>
+  <p id="wi-alert" role="alert"></p>
+</dialog>
+<template id="wi-contact">
+  <form autocomplete="off">
+    <label>Name<input name="name" required maxlength="120" autocomplete="off"></label>
+    <label>Company<input name="company" required maxlength="160"></label>
+    <label>Job title<input name="title" maxlength="120" placeholder="Recruiter, engineering manager…"></label>
+    <label>LinkedIn profile<input name="profile" type="url" maxlength="512" placeholder="https://www.linkedin.com/in/…"></label>
+    <div class="wi-grid">
+      <label>Stage<select name="stage"><option>Saved</option><option>Contacted</option><option>Reply received</option><option>Interview</option><option>Closed</option></select></label>
+      <label>Follow-up date<input name="due" type="date"></label>
+    </div>
+    <label>New note<textarea name="note" rows="3" maxlength="1000" placeholder="Context or agreed next step"></textarea></label>
+    <p>Saved in your private workspace. No messages will be sent.</p>
+    <div class="wi-actions">
+      <button class="wi-primary" type="submit">Save contact</button>
+      <button type="button" data-cancel>Cancel</button>
+    </div>
+  </form>
+</template>
+<template id="wi-posts">
+  <form autocomplete="off">
+    <label>Copied from<select name="source">
+      <option value="links">X, Instagram, Telegram or other links</option>
+      <option value="linkedin">LinkedIn</option>
+      <option value="whatsapp">WhatsApp</option>
+    </select></label>
+    <label>Public post or link<textarea name="text" rows="5" maxlength="50000" placeholder="Paste public job links or a post containing links…" required></textarea></label>
+    <p>Only URLs go to the workspace for preview. Include a public post or supported job link. For WhatsApp, use a job link shared in the channel. Leave out private messages and invite links.</p>
+    <div class="wi-actions">
+      <button type="submit">Preview links</button>
+      <a href="/connections">Provider settings</a>
+    </div>
+  </form>
+  <div id="wi-preview"></div>
+</template>
+<script>/* SCRIPT */</script>
+</body>
+</html>

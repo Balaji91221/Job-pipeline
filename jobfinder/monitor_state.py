@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
+import json
 import sqlite3
 import time
 
-from . import config, monitor_delivery, priority_prepare, watch
+from . import config, monitor_changes as changes, monitor_delivery, priority_prepare, watch
 from .discover.base import employer_identity, canonical_job_url
 
 
@@ -32,6 +33,7 @@ def connect():
 
 def start(db, settings, now):
     watch._init(db)
+    changes.init(db)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS monitor_state(
           id INTEGER PRIMARY KEY CHECK(id=1), heartbeat INTEGER, running INTEGER, delivery TEXT,
@@ -52,6 +54,27 @@ def start(db, settings, now):
             ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat,running=1,
               delivery=excluded.delivery,prepare=excluded.prepare""",
                    (now, settings.delivery, settings.prepare))
+        previous = db.execute("SELECT scope FROM monitor_options WHERE id=1").fetchone()
+        if (previous[0] if previous else "profile") != settings.scope:
+            db.execute("UPDATE monitor_events SET status='superseded' WHERE status='pending'")
+        # A re-enabled board may have pending matches from an older scope. Check
+        # before the first send and leave unrelated standalone watch boards alone.
+        pending = db.execute("SELECT * FROM priority_posts WHERE state IN ('ready','undated')").fetchall()
+        if pending:
+            enabled = {source.board for source in settings.sources}
+            preferences, _ = watch.search_settings(watch.search_preferences_path())
+            for post in pending:
+                if post["board"] not in enabled:
+                    continue
+                match = (changes.bengaluru_tech(post["title"], post["location"])
+                         if settings.scope == "bengaluru_tech" else watch._target(post["title"], preferences))
+                if not match:
+                    db.execute("UPDATE priority_posts SET state='non_target' WHERE board=? AND ident=?",
+                               (post["board"], post["ident"]))
+        if not settings.change_alerts or settings.delivery != "telegram":
+            db.execute("UPDATE monitor_events SET status='superseded' WHERE status='pending'")
+        db.execute("INSERT OR REPLACE INTO monitor_options VALUES(1,?,?,?,?)",
+                   (settings.scope, settings.change_alerts, settings.collection, settings.applications))
         db.execute("UPDATE monitor_sources SET enabled=0")
         for source in settings.sources:
             db.execute("""INSERT INTO monitor_sources(board,company,platform,seconds,enabled)
@@ -124,7 +147,7 @@ def reserve(db, now):
             db.execute("UPDATE priority_posts SET state='uncertain' WHERE board=? AND ident=?",
                        (row["board"], row["ident"]))
             return row
-        return None
+        return changes.reserve(db, now)
 
 
 def dispatch(db, now, evidence, *, clock=time.time):
@@ -132,11 +155,26 @@ def dispatch(db, now, evidence, *, clock=time.time):
     if row is None:
         return None
     board, ident = row["board"], row["ident"]
-    text = watch.alert_text(row, board, row["company"], evidence)
+    update = "kind" in row.keys()
+    text = changes.text(row) if update else watch.alert_text(row, board, row["company"], evidence)
     result = monitor_delivery.deliver(text)
     finished = max(now, int(clock()))
     with db:
         db.execute("BEGIN IMMEDIATE")
+        if update:
+            if result.status == "accepted":
+                db.execute("UPDATE monitor_events SET status='sent',accepted=? WHERE id=?",
+                           (finished, row["id"]))
+            elif result.status == "deferred":
+                wait = max(min(3600, 30 * 2**min(7, row["attempts"])), result.retry_after)
+                db.execute("""UPDATE monitor_events SET due=?, status=CASE WHEN EXISTS (
+                              SELECT 1 FROM monitor_events WHERE board=? AND ident=? AND id>?)
+                              THEN 'superseded' ELSE 'pending' END WHERE id=?""",
+                           (finished+wait, board, ident, row["id"], row["id"]))
+                _defer_chat(db, finished, result.retry_after)
+                return result.status
+            db.execute("UPDATE monitor_state SET send_after=?,refusals=0 WHERE id=1", (finished+2,))
+            return result.status
         if result.status == "accepted":
             db.execute("UPDATE priority_posts SET state='sent' WHERE board=? AND ident=?", (board,ident))
             db.execute("UPDATE monitor_receipts SET accepted_at=? WHERE board=? AND ident=?",
@@ -147,23 +185,26 @@ def dispatch(db, now, evidence, *, clock=time.time):
             db.execute("DELETE FROM monitor_receipts WHERE board=? AND ident=?", (board,ident))
             # One rejected message must not monopolize the queue. A provider
             # Retry-After or a run of errors also defers the entire chat.
-            count = db.execute("SELECT refusals FROM monitor_state WHERE id=1").fetchone()[0]
             item = db.execute("SELECT attempts FROM monitor_retries WHERE board=? AND ident=?",
                               (board, ident)).fetchone()
             attempt = (item[0] if item else 0) + 1
             wait = max(min(3600, 30 * 2 ** min(7, attempt-1)), result.retry_after)
             db.execute("INSERT OR REPLACE INTO monitor_retries VALUES(?,?,?,?)",
                        (board, ident, finished+wait, attempt))
-            delay = max(2 if count < 2 else min(1800, 30 * 2 ** min(6, count-2)),
-                        result.retry_after)
-            db.execute("UPDATE monitor_state SET send_after=?,refusals=refusals+1 WHERE id=1",
-                       (finished+delay,))
+            _defer_chat(db, finished, result.retry_after)
             return result.status
         # If the response was ambiguous, keep the reservation for an explicit
         # decision, including when this process dies before receiving the ACK.
         db.execute("DELETE FROM monitor_retries WHERE board=? AND ident=?", (board, ident))
         db.execute("UPDATE monitor_state SET send_after=?,refusals=0 WHERE id=1", (finished+2,))
     return result.status
+
+
+def _defer_chat(db, finished, retry_after):
+    count = db.execute("SELECT refusals FROM monitor_state WHERE id=1").fetchone()[0]
+    delay = max(2 if count < 2 else min(1800, 30 * 2 ** min(6, count-2)), retry_after)
+    db.execute("UPDATE monitor_state SET send_after=?,refusals=refusals+1 WHERE id=1",
+               (finished+delay,))
 
 
 def resolve(board, ident, accepted):
@@ -223,6 +264,15 @@ def status_report():
         report.update(heartbeat=heartbeat, state=status if state["running"] else "stopped",
                       delivery=state["delivery"], prepare=bool(state["prepare"]),
                       master_available=priority_prepare.MASTER.is_file())
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='monitor_options'").fetchone():
+            options = db.execute("SELECT * FROM monitor_options WHERE id=1").fetchone()
+            if options:
+                report.update(scope=options["scope"], change_alerts=bool(options["change_alerts"]),
+                              collection=bool(options["collection"]), applications=bool(options["applications"]))
+            report["changes"] = [dict(item, detail=json.loads(item["detail"])) for item in db.execute("""
+                SELECT e.*,s.company FROM monitor_events e
+                JOIN monitor_sources s ON s.board=e.board AND s.enabled=1
+                ORDER BY e.id DESC LIMIT 30""")]
         due = due_times(db)
         for item in db.execute("""SELECT s.*, b.last_ok, coalesce(sum(p.live),0) AS live,
               count(CASE WHEN p.state IN ('ready','undated') AND p.live=1
@@ -248,5 +298,11 @@ def status_report():
             LEFT JOIN monitor_receipts r ON r.board=p.board AND r.ident=p.ident
             WHERE p.state IN ('ready','undated','sent','uncertain','duplicate')
             ORDER BY p.first_seen DESC,p.board,p.ident LIMIT 30""")]
+        if "changes" in report:
+            for item in report["recent"]:
+                if not item["live"]:
+                    history = db.execute("SELECT missing FROM monitor_history WHERE board=? AND ident=?",
+                                         (item["board"], item["ident"])).fetchone()
+                    item["missing_once"] = bool(history and history[0] == 1)
         _review_links(db, report["recent"])
     return report

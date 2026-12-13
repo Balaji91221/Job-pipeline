@@ -1,3 +1,4 @@
+(() => {
 'use strict';
 
 const $ = selector => document.querySelector(selector);
@@ -32,7 +33,60 @@ const locations = [
   ['unknown', 'Work location unclear'],
 ];
 const filters = {role_family: roles, experience, work_mode: workModes, location: locations};
-const sorts = ['relevance', 'newest', 'title'];
+const presets = {
+  ai: ['AI', 'AI, machine learning and agentic AI titles across all sources.'],
+  sde: ['SDE', 'Software development roles across all sources.'],
+  backend: ['Backend', 'Backend and server-side engineering roles across all sources.'],
+  startups: ['Startups', 'Companies with startup evidence in the reviewed market list.'],
+  enterprise: ['Enterprise', 'Companies with Fortune 500 evidence in the reviewed market list.'],
+  international_remote: ['International remote', 'Worldwide and overseas remote roles. Check country restrictions before applying.'],
+};
+const sortLabels = {
+  relevance: ['Relevance', 'Lowest relevance'], newest: ['Recently detected', 'Oldest detection'],
+  title: ['Job title A–Z', 'Job title Z–A'], company: ['Company A–Z', 'Company Z–A'],
+  location: ['Location A–Z', 'Location Z–A'], status: ['Status A–Z', 'Status Z–A'],
+  posted: ['Recently posted', 'Oldest posting'], updated: ['Last seen', 'Earliest last seen'],
+  source: ['Source A–Z', 'Source Z–A'], mode: ['Work mode A–Z', 'Work mode Z–A'],
+};
+const defaultDirection = sort => ['relevance', 'newest', 'posted', 'updated'].includes(sort) ? 'desc' : 'asc';
+const effectiveSort = () => state.sort || (state.view === 'all' ? 'newest' : 'relevance');
+const effectiveDirection = () => state.direction || defaultDirection(effectiveSort());
+const columnDefs = {
+  title: ['Role', 'minmax(var(--cw-title,180px),2.4fr)', 'title'],
+  company: ['Company', 'minmax(var(--cw-company,130px),1.55fr)', 'company'],
+  location: ['Location', 'minmax(var(--cw-location,110px),1.25fr)', 'location'],
+  fit: ['Profile fit', 'minmax(var(--cw-fit,105px),1fr)'],
+  status: ['Status', 'minmax(var(--cw-status,102px),1fr)', 'status'],
+  posted: ['Posted', 'minmax(var(--cw-posted,88px),.95fr)', 'posted'],
+  detected: ['Detected', 'minmax(var(--cw-detected,102px),1fr)', 'newest'],
+  mode: ['Work mode', 'minmax(120px,1fr)', 'mode'],
+  experience: ['Experience', 'minmax(116px,1fr)'],
+  pay: ['Compensation', 'minmax(160px,1.35fr)'],
+  skills: ['Skills', 'minmax(155px,1.25fr)'],
+  source: ['Source', 'minmax(145px,1.2fr)', 'source'],
+  last: ['Last seen', 'minmax(102px,1fr)', 'updated'],
+};
+const defaultColumns = ['title', 'company', 'location', 'fit', 'status', 'posted', 'detected'];
+const columnKey = 'roletrail-catalog-columns-v1';
+const viewKey = 'roletrail-catalog-views-v1';
+const layoutKey = 'roletrail-results-layout';
+const clearFilters = {q: '', role_family: '', experience: '', work_mode: '', location: '', preset: ''};
+const storageList = key => {
+  try {
+    const value = JSON.parse(readPreference(key));
+    if (Array.isArray(value)) return value;
+  } catch {}
+  return [];
+};
+const checkedColumns = list => Array.isArray(list) && list.includes('title')
+  ? [...new Set(list.filter(key => Object.hasOwn(columnDefs, key)))] : [...defaultColumns];
+let columns = checkedColumns(storageList(columnKey));
+let savedViews = storageList(viewKey).filter(view => typeof view?.name === 'string' && typeof view?.query === 'string');
+const fitLabels = {matches: 'Matches', outside: 'Off target', review: 'Review', unavailable: 'Unchecked'};
+let listLoaded = false;
+let lastSnapshot = '';
+let lastRead = 0;
+
 const inactive = new Set(['closed', 'expired', 'archived', 'withdrawn']);
 const sourceKinds = {
   official: 'Employer career board', discovery: 'Job board or feed',
@@ -47,7 +101,7 @@ let listJobs = [];
 let detailJob;
 let restoreJob = '';
 const bookmarkPending = new Set();
-const compactWorkspace = matchMedia('(max-width: 850px)');
+
 
 function safe(value) {
   const escapes = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
@@ -58,13 +112,15 @@ function icon(name) {
   return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
-function readState() {
-  const params = new URLSearchParams(location.search);
+function readState(search = location.search) {
+  const params = new URLSearchParams(search);
   const saved = params.get('saved') === 'true';
   const view = params.get('view') === 'all' || saved ? 'all' : 'for_you';
   const query = {
     view, saved, q: (params.get('q') || '').slice(0, 150),
-    sort: sorts.includes(params.get('sort')) ? params.get('sort') : '',
+    sort: Object.hasOwn(sortLabels, params.get('sort')) ? params.get('sort') : '',
+    direction: ['asc', 'desc'].includes(params.get('direction')) ? params.get('direction') : '',
+    preset: Object.hasOwn(presets, params.get('preset')) ? params.get('preset') : '',
     page: Math.min(100000, Number(params.get('page')) || 1),
     job: (params.get('job') || '').slice(0, 240),
   };
@@ -84,7 +140,7 @@ function urlFor(query) {
   const params = new URLSearchParams();
   if (query.view === 'all') params.set('view', 'all');
   if (query.saved) params.set('saved', 'true');
-  for (const field of ['q', ...Object.keys(filters), 'sort', 'job']) {
+  for (const field of ['q', ...Object.keys(filters), 'preset', 'sort', 'direction', 'job']) {
     if (query[field]) params.set(field, query[field]);
   }
   if (query.page > 1) params.set('page', query.page);
@@ -94,6 +150,7 @@ function urlFor(query) {
 
 function setState(changes, {replace = false, focus = false, preserveInput = false} = {}) {
   const query = {...state, ...changes};
+  if ('sort' in changes && !('direction' in changes)) query.direction = '';
   if ('q' in changes && !preserveInput) $('#query').value = query.q;
   if (urlFor(query) === urlFor(state)) return;
   state = query;
@@ -113,11 +170,21 @@ async function getJSON(url, options = {}) {
 
 function controls() {
   $('#query').maxLength = 150;
-  paintWorkspaceSize();
-  compactWorkspace.addEventListener('change', paintWorkspaceSize);
-  syncTheme(readPreference('roletrail-theme') === 'dark' ? 'dark' : 'light');
-  syncLayout(readPreference('roletrail-results-layout') === 'grid' ? 'grid' : 'list');
-  if (/Mac|iPhone|iPad/.test(navigator.platform)) $('.search kbd').textContent = '⌘ K';
+  syncTheme(document.documentElement.dataset.theme);
+  syncLayout(readPreference(layoutKey) === 'grid' ? 'grid' : 'list');
+  $('#presets').innerHTML = Object.entries(presets).map(([key, [label, description]]) =>
+    `<button type="button" data-preset="${key}" title="${description}">${label}</button>`).join('');
+  $('#small-preset').innerHTML = '<option value="">All jobs</option>' +
+    Object.entries(presets).map(([key, [label]]) => `<option value="${key}">${label}</option>`).join('');
+  $('#small-preset').addEventListener('change', event => {
+    const preset = event.target.value;
+    if (preset) $(`[data-preset="${preset}"]`).click();
+    else $('[data-field="view"][data-value="all"]').click();
+  });
+  $('#sort').innerHTML = Object.entries(sortLabels).map(([key, [label, opposite]]) =>
+    `<option value="${key}">${label}</option><option value="${key}:reverse">${opposite}</option>`).join('');
+  paintColumns();
+  bindViews();
 }
 
 function readPreference(key) {
@@ -125,21 +192,20 @@ function readPreference(key) {
 }
 
 function savePreference(key, value) {
-  try { localStorage.setItem(key, value); } catch { /* Storage may be unavailable. */ }
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
 }
 
 function syncTheme(theme) {
   const dark = theme === 'dark';
-  document.documentElement.dataset.theme = theme;
   const button = $('#theme-toggle');
-  button.innerHTML = icon(dark ? 'sun' : 'moon');
+  button.innerHTML = icon('sun') + icon('moon');
   button.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
-  button.title = button.getAttribute('aria-label');
-  $('meta[name="theme-color"]').content = dark ? '#15181e' : '#fafafa';
+  button.title = 'Switch theme';
 }
 
 function syncLayout(layout) {
   $('#cards').dataset.layout = layout;
+  $('#columns').hidden = layout === 'grid';
   for (const button of document.querySelectorAll('.layout-toggle [data-layout]')) {
     button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
   }
@@ -150,11 +216,140 @@ function showFilters(open) {
   $('#filters-toggle').setAttribute('aria-expanded', String(open));
 }
 
-function paintWorkspaceSize() {
-  showFilters(!compactWorkspace.matches);
-  const sort = $('.sort');
-  if (compactWorkspace.matches) $('.result-tools').append(sort);
-  else $('.desktop-tools').prepend(sort);
+function paintColumns(target) {
+  const list = $('#column-list');
+  const choices = [...columns, ...Object.keys(columnDefs).filter(key => !columns.includes(key))];
+  list.innerHTML = choices.map((key, index) => {
+    const enabled = columns.includes(key);
+    const label = columnDefs[key][0];
+    const move = (step, direction) => `<button type="button" class="icon-button" data-move="${step}" data-key="${key}"
+      aria-label="Move ${label} ${direction}" ${columns[index + step] ? '' : 'disabled'}>${icon(direction)}</button>`;
+    return `<div class="column-row"><label><input type="checkbox" data-column="${key}" ${enabled ? 'checked' : ''} ${key === 'title' ? 'disabled' : ''}>${label}</label>
+      ${enabled ? move(-1, 'up') + move(1, 'down') : ''}</div>`;
+  }).join('');
+  if (target) {
+    const control = list.querySelector(target);
+    if (control && !control.disabled) control.focus();
+    else list.querySelector('input:enabled,button:enabled')?.focus();
+  }
+}
+
+function updateColumns(next, target) {
+  columns = checkedColumns(next);
+  savePreference(columnKey, JSON.stringify(columns));
+  paintColumns(target);
+  drawResults();
+}
+
+function currentViewQuery() {
+  return urlFor({...state, job: '', page: 1}).split('?')[1] || '';
+}
+
+function viewButtons() {
+  $('#my-views').innerHTML = savedViews.map(({name}, index) =>
+    `<div class="view-item">
+      <button type="button" data-open-view="${index}" title="Open ${safe(name)}">${icon('table')}<span>${safe(name)}</span></button>
+      <button type="button" class="text-button" data-delete-view="${index}" aria-label="Delete ${safe(name)}">Delete</button>
+    </div>`).join('');
+}
+
+function paintViewName() {
+  const active = savedViews.find(view => view.query === currentViewQuery() && view.layout === $('#cards').dataset.layout &&
+    JSON.stringify(view.columns) === JSON.stringify(columns));
+  const label = active?.name || (savedViews.length ? 'My views' : 'Save view');
+  const button = $('#view-toggle');
+  button.querySelector('span').textContent = label;
+  button.title = active ? `Current view · ${label}` : 'Manage saved views';
+  button.querySelector('use').setAttribute('href', savedViews.length ? '#i-list' : '#i-plus');
+}
+
+function writeViews(next) {
+  if (!savePreference(viewKey, JSON.stringify(next))) {
+    $('#view-message').textContent = 'This browser could not save the change. Check storage permissions.';
+    return false;
+  }
+  savedViews = next;
+  viewButtons();
+  paintViewName();
+  return true;
+}
+
+function bindViews() {
+  $('#view-toggle').addEventListener('click', () => {
+    $('#view-name').value = '';
+    $('#view-message').textContent = '';
+    viewButtons();
+    $('#view-editor').showModal();
+  });
+  $('#view-close').addEventListener('click', () => $('#view-editor').close());
+  $('#view-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = $('#view-name').value.trim();
+    if (!name || savedViews.some(view => view.name.toLowerCase() === name.toLowerCase())) {
+      $('#view-message').textContent = name ? 'This name is in use. Choose a different name.' : 'Enter a name.';
+      $('#view-name').focus();
+      return;
+    }
+    const record = {name, query: currentViewQuery(), columns, layout: $('#cards').dataset.layout};
+    if (writeViews([...savedViews, record])) {
+      $('#view-editor').close();
+      $('#announcements').textContent = `Saved view ${name}.`;
+    }
+  });
+  $('#my-views').addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if ('deleteView' in button.dataset) {
+      if (!button.dataset.confirm) {
+        button.dataset.confirm = '1';
+        button.textContent = 'Confirm delete';
+        button.setAttribute('aria-label', 'Confirm delete ' + savedViews[button.dataset.deleteView].name);
+        return;
+      }
+      if (writeViews(savedViews.filter((_, i) => i !== Number(button.dataset.deleteView)))) {
+        $('#view-message').textContent = 'View deleted.';
+        $('#view-name').focus();
+      }
+      return;
+    }
+    const record = savedViews[button.dataset.openView];
+    clearTimeout(searchTimer);
+    $('#view-editor').close();
+    syncLayout(record.layout === 'grid' ? 'grid' : 'list');
+    savePreference(layoutKey, $('#cards').dataset.layout);
+    updateColumns(record.columns);
+    setState(readState(record.query));
+    paintViewName();
+  });
+  $('#column-list').addEventListener('change', event => {
+    const {column} = event.target.dataset;
+    if (!column || column === 'title') return;
+    const next = columns.filter(key => key !== column);
+    if (event.target.checked) next.push(column);
+    updateColumns(next, `[data-column="${column}"]`);
+  });
+  $('#column-list').addEventListener('click', event => {
+    const action = event.target.closest('[data-move]');
+    if (!action) return;
+    const {key, move} = action.dataset;
+    const index = columns.indexOf(key);
+    const next = [...columns];
+    const destination = index + Number(move);
+    next.splice(index, 1);
+    next.splice(destination, 0, key);
+    const step = next[destination + Number(move)] ? move : -Number(move);
+    updateColumns(next, `[data-key="${key}"][data-move="${step}"]`);
+  });
+  $('#reset-columns').addEventListener('click', () => updateColumns(defaultColumns));
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#columns')) $('#columns').open = false;
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && $('#columns').open) {
+      $('#columns').open = false;
+      $('#columns summary').focus();
+    }
+  });
 }
 
 function facetCount(field, value) {
@@ -235,14 +430,20 @@ function paintControls() {
   }
   for (const button of document.querySelectorAll('[data-field]')) {
     const {field, value} = button.dataset;
-    const pressed = field === 'view' ? !state.saved && state.view === value : String(state[field]) === value;
+    const pressed = field === 'view' ? !state.preset && !state.saved && state.view === value : String(state[field]) === value;
     button.setAttribute('aria-pressed', String(pressed));
   }
   for (const link of document.querySelectorAll('[data-feed-nav]')) {
     if (link.dataset.feedNav === feedKey()) link.setAttribute('aria-current', 'true');
     else link.removeAttribute('aria-current');
   }
-  $('#sort').value = state.sort || (state.view === 'all' ? 'newest' : 'relevance');
+  for (const button of document.querySelectorAll('[data-preset]')) {
+    button.setAttribute('aria-pressed', String(state.preset === button.dataset.preset));
+  }
+  $('#small-preset').value = state.preset;
+  $('#preset-caption').textContent = presets[state.preset]?.[0] || 'More';
+  const sort = effectiveSort();
+  $('#sort').value = sort + (effectiveDirection() === defaultDirection(sort) ? '' : ':reverse');
   for (const select of document.querySelectorAll('.select-control select')) {
     select.previousElementSibling.textContent = select.selectedOptions[0]?.textContent || '';
   }
@@ -250,9 +451,9 @@ function paintControls() {
   $('#filter-count').hidden = count === 0;
   $('#filter-count').textContent = count;
   $('#results-title').textContent = state.saved ? 'Saved jobs' : 'Openings';
-  $('#feed-description').textContent = state.saved ? 'Jobs you’ve bookmarked.'
+  $('#feed-description').textContent = state.preset ? presets[state.preset][1] : state.saved ? 'Jobs you’ve bookmarked.'
     : inPersonalFeed ? 'Openings that match your search preferences.' : 'Openings from all configured sources.';
-  if (!state.job) paintActiveFilters();
+  paintActiveFilters();
   paintFeedTotals();
 }
 
@@ -275,10 +476,7 @@ function observationLabel(value) {
 }
 
 function employerMark(company) {
-  const words = (company || '').match(/[\p{L}\p{N}]+/gu) || [];
-  const initials = words.length > 1 ? words[0][0] + words[1][0] : Array.from(words[0] || '•').slice(0, 2).join('');
-  const tone = Array.from(company || '').reduce((sum, char) => sum + char.codePointAt(0), 0) % 4;
-  return `<span class="employer-mark tone-${tone}" aria-hidden="true">${safe(initials.toLocaleUpperCase())}</span>`;
+  return window.RoleTrail.employerMark(company);
 }
 
 function skills(items, limit) {
@@ -289,7 +487,7 @@ function skills(items, limit) {
 function experienceText(job) {
   const minimum = (job.experience_evidence || '').match(/^At least (\d+(?:\.\d+)?) years stated$/);
   if (minimum) return minimum[1] + (minimum[1] === '1' ? '+ yr' : '+ yrs');
-  return 'Experience unclear';
+  return job.experience === 'entry' ? 'Early career' : 'Experience unclear';
 }
 
 function meta(job) {
@@ -323,9 +521,93 @@ function bookmarkButton(job, detail = false) {
   return `<button class="${className}" type="button" data-bookmark="${safe(job.id)}" aria-pressed="${Boolean(job.saved)}" aria-label="${safe(label)}" title="${safe(label)}"${bookmarkPending.has(job.id) ? ' disabled' : ''}>${icon('save')}${body}</button>`;
 }
 
+function displayTime(value, kind) {
+  const full = observationLabel(value);
+  if (!full) return `<span class="missing" title="${kind} time unavailable" aria-label="${kind} time unavailable">—</span>`;
+  const stamp = new Date(value);
+  const elapsed = Math.floor((Date.now() - stamp.getTime()) / 60000);
+  let label = new Intl.DateTimeFormat('en-IN', {
+    month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata',
+    year: stamp.getUTCFullYear() === new Date().getUTCFullYear() ? undefined : 'numeric'
+  }).format(stamp);
+  if (value.includes('T') && elapsed >= 0 && elapsed < 1440) {
+    label = elapsed === 0 ? 'Just now' : elapsed < 60 ? `${elapsed}m ago` : `${Math.floor(elapsed / 60)}h ago`;
+  }
+  return `<time data-kind="${kind}" title="${kind} · ${safe(full)}" datetime="${safe(value)}" aria-label="${kind} · ${safe(full)}">${safe(label)}</time>`;
+}
+
+function cells(job, key) {
+  const text = value => value ? `<span class="clip" title="${safe(value)}">${safe(value)}</span>` : '<span class="missing" aria-label="Not stated">—</span>';
+  switch (key) {
+    case 'title':
+      return `<h3><a class="clip" href="${safe(urlFor({...state, job: job.id}))}" data-job="${safe(job.id)}" title="${safe(job.title)}">${safe(job.title)}</a></h3>`;
+    case 'company': return employerMark(job.company) + text(job.company || 'Employer not listed');
+    case 'location': return text(job.location);
+    case 'fit': {
+      const fit = job.profile_fit || 'unavailable';
+      const reason = job.match_reasons?.join(' · ') || 'Profile fit unavailable';
+      return `<span class="profile-fit ${safe(fit)}" title="${safe(reason)}">${icon(({matches:'fit',review:'clock',outside:'close'})[fit] || 'file')}${safe(fitLabels[fit] || 'Unchecked')}</span>`;
+    }
+    case 'status':
+      return `<span class="status-value ${safe(job.status)}" title="${safe(job.status_label)}">${safe(job.status_label.split(' · ')[0])}</span>`;
+    case 'posted': return displayTime(job.posted_at, 'Posted');
+    case 'detected': return displayTime(job.first_seen, 'Detected');
+    case 'last': return displayTime(job.last_seen, 'Last seen');
+    case 'skills': return text(job.skills.join(', '));
+    case 'mode': return text(job.work_mode_label);
+    case 'experience': return text(experienceText(job));
+    case 'pay': return text(job.pay);
+    case 'source': return text(job.source_label);
+  }
+}
+
+function columnHeader(key) {
+  const [label, , sort] = columnDefs[key];
+  const order = effectiveSort() === sort ? effectiveDirection() : '';
+  const arrow = order === 'asc' ? 'up' : 'down';
+  const current = order ? ` aria-sort="${order === 'asc' ? 'ascending' : 'descending'}"` : '';
+  return `<div role="columnheader"${current}>${sort ? `<button type="button" data-order="${sort}" title="Sort by ${label.toLowerCase()}">${label}${order ? icon(arrow) : ''}</button>` : label}</div>`;
+}
+
+function tableHTML(jobs) {
+  const tracks = [...columns.map(key => columnDefs[key][1]), 'var(--cw-save,43px)'].join(' ');
+  const rows = jobs.map(job => `<article class="record" role="row" data-id="${safe(job.id)}">
+    ${columns.map(key => `<div class="cell col-${key}" role="cell" data-label="${columnDefs[key][0]}">${cells(job, key)}</div>`).join('')}
+    <div role="cell" class="cell col-save">${bookmarkButton(job)}</div>
+  </article>`).join('');
+  return `<div class="records" role="table" aria-labelledby="results-title" style="--tracks:${tracks}">
+      <div class="record-head" role="row">${columns.map(columnHeader).join('')}<div role="columnheader"><span class="sr-only">Saved</span>${icon('save')}</div></div>
+      ${rows}
+    </div>`;
+}
+
+function drawResults() {
+  paintViewName();
+  if (!listLoaded) return;
+  const cards = $('#cards');
+  const grid = cards.dataset.layout === 'grid';
+  const scroll = $('.records');
+  const x = scroll?.scrollLeft || 0;
+  const y = scroll?.scrollTop || 0;
+  cards.innerHTML = listJobs.length ? (grid ? listJobs.map(card).join('') : tableHTML(listJobs)) : emptyList();
+  $('.records')?.scrollTo(x, y);
+  paintScanButtons();
+}
+
+function safeToRefresh() {
+  return !document.hidden && !state.job && !scanRunning && !bookmarkPending.size &&
+    !$('#columns').open && !$('dialog[open]') && $('#cards').getAttribute('aria-busy') === 'false' &&
+    !document.activeElement?.closest('input,select,#cards,#pager,#extra-filters,#active-filters') &&
+    !window.getSelection()?.toString();
+}
+
+function autoRefresh() {
+  if (safeToRefresh() && Date.now() - lastRead >= 59000) loadList({background: true});
+}
+
 function card(job) {
   const link = safe(urlFor({...state, job: job.id}));
-  const posted = dateLabel(job.posted_at);
+  const posted = observationLabel(job.posted_at);
   const observed = observationLabel(job.first_seen);
   const date = [observed && 'Found ' + observed, posted && 'Posted ' + posted].filter(Boolean).join(' · ');
   const description = job.summary || job.description;
@@ -358,12 +640,16 @@ function emptyState(mark, heading, message, actions = '') {
 
 function emptyList() {
   const queryFiltered = state.q || Object.keys(filters).some(field => state[field]);
+  if (state.preset && !queryFiltered) {
+    return emptyState('compass', 'No captured jobs in this view', presets[state.preset][1],
+      '<button type="button" class="button" data-reset>Browse all jobs</button>');
+  }
   if (queryFiltered) {
     return emptyState('search', 'No matching jobs', 'Try a different search or clear your filters.',
       '<button type="button" class="button" data-reset>Clear search and filters</button>');
   }
   if (state.saved) {
-    return emptyState('save', 'Your saved list is empty', 'Use the bookmark on a job card to keep track of it here.',
+    return emptyState('save', 'Your saved list is empty', 'Use the bookmark on a job to keep track of it here.',
       '<a href="/jobs?view=all" class="button dark" data-view="all">Browse all jobs</a>');
   }
   if (state.view === 'for_you') {
@@ -389,20 +675,34 @@ function paintPager(total) {
     ${state.page < lastPage ? '<button class="button" type="button" data-page="1">Next</button>' : ''}`;
 }
 
-async function loadList({focus = false} = {}) {
+async function loadList({focus = false, background = false} = {}) {
   listRequest?.abort();
   const request = new AbortController();
   listRequest = request;
-  const params = new URLSearchParams({view: state.view, limit: pageSize, offset: (state.page - 1) * pageSize});
-  for (const field of ['q', ...Object.keys(filters), 'sort', 'saved']) {
+  const params = new URLSearchParams({view: state.view, explain: true, limit: pageSize, offset: (state.page - 1) * pageSize});
+  for (const field of ['q', ...Object.keys(filters), 'preset', 'sort', 'direction', 'saved']) {
     if (state[field]) params.set(field, state[field]);
   }
   const cards = $('#cards');
-  cards.setAttribute('aria-busy', 'true');
-  if (!listJobs.length) cards.innerHTML = '<p class="loading">Loading jobs…</p>';
+  if (!background) cards.setAttribute('aria-busy', 'true');
+  if (!listLoaded) cards.innerHTML = '<p class="loading">Loading jobs…</p>';
   try {
     const {jobs, total, facets} = await getJSON(root + '?' + params, {signal: request.signal});
     if (request.signal.aborted) return;
+    if (background && !safeToRefresh()) return;
+    lastRead = Date.now();
+    const when = new Date(lastRead).toLocaleTimeString('en-IN', {
+      hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata'
+    });
+    $('#catalog-time').textContent = `Catalog checked ${when} IST · Refreshes every minute when idle`;
+    const snapshot = JSON.stringify([jobs, total, facets]);
+    if (background && listLoaded && lastSnapshot === snapshot) {
+      for (const time of cards.querySelectorAll('time[data-kind]')) {
+        time.outerHTML = displayTime(time.dateTime, time.dataset.kind);
+      }
+      return;
+    }
+    lastSnapshot = snapshot;
     if (state.page > 1 && jobs.length === 0) {
       setState({page: Math.max(1, Math.ceil(total / pageSize))}, {replace: true, focus});
       return;
@@ -411,10 +711,14 @@ async function loadList({focus = false} = {}) {
     if (facets?.role_family?.length) {
       roleOptions = [['', 'All roles'], ...facets.role_family.map(({value, label}) => [value, label])];
     }
-    if (!state.q && !Object.keys(filters).some(field => state[field])) feedTotals.set(feedKey(), total);
+    if (!state.preset && !state.q && !Object.keys(filters).some(field => state[field])) feedTotals.set(feedKey(), total);
     paintControls();
     listJobs = jobs;
-    cards.innerHTML = jobs.length ? jobs.map(card).join('') : emptyList();
+    listLoaded = true;
+    const orderedBy = document.activeElement?.dataset?.order;
+    drawResults();
+    if (orderedBy) cards.querySelector(`[data-order="${orderedBy}"]`)?.focus({preventScroll: true});
+    if (background) $('#announcements').textContent = 'Updated the catalog.';
     $('#result-summary').textContent = total
       ? `${total.toLocaleString()} ${total === 1 ? 'posting' : 'postings'}`
       : '0 postings';
@@ -428,13 +732,19 @@ async function loadList({focus = false} = {}) {
     }
   } catch {
     if (request.signal.aborted) return;
+    $('#catalog-time').textContent = 'Couldn’t refresh. Retry to check for changes.';
+    if (background) {
+      lastRead = Date.now();
+      return;
+    }
+    listLoaded = false;
     listJobs = [];
     cards.innerHTML = emptyState('compass', 'Jobs couldn’t load', 'Try again or check your search preferences.',
       '<button type="button" class="button" data-retry>Try again</button><a href="/profile" class="button">Search preferences</a>');
     $('#result-summary').textContent = '';
     paintPager(0);
   } finally {
-    if (!request.signal.aborted) cards.setAttribute('aria-busy', 'false');
+    if (!request.signal.aborted && !state.job) cards.setAttribute('aria-busy', 'false');
   }
 }
 
@@ -448,7 +758,7 @@ function externalURL(value) {
 }
 
 function backLink() {
-  return `<a class="detail-link" data-back href="${safe(urlFor({...state, job: ''}))}">${icon('back')} Back to ${state.saved ? 'saved jobs' : 'jobs'}</a>`;
+  return `<div class="detail-bar"><a class="detail-link" data-back href="${safe(urlFor({...state, job: ''}))}">${icon('back')} Back to ${state.saved ? 'saved jobs' : 'jobs'}</a><button type="button" class="icon-button" data-back aria-label="Close job details" title="Close (Esc)">${icon('close')}</button></div>`;
 }
 
 function updateAgentNavigation(jobId) {
@@ -467,10 +777,10 @@ function detailHTML(job) {
   const hostname = original ? new URL(original).hostname : '';
   const resumeUrl = "/resume?job=" + encodeURIComponent(job.id);
   const workbench = /^\/workbench\?job_id=\d+#tailor$/.test(job.workbench_url || '') ? job.workbench_url : '';
-  const sourceDate = dateLabel(job.source_date);
+  const sourceDate = observationLabel(job.source_date);
   const firstSeen = observationLabel(job.first_seen);
   const lastSeen = observationLabel(job.last_seen);
-  const posted = dateLabel(job.posted_at);
+  const posted = observationLabel(job.posted_at);
   const sourceLabel = {
     updated: 'Source updated', 'posting estimate': 'Source estimate', 'source date': 'Source date',
   }[job.date_kind] || 'Source date';
@@ -479,10 +789,14 @@ function detailHTML(job) {
     ['Location eligibility', job.market_label], ['Minimum experience', experienceText(job)],
     ['Employment type', job.employment_type], ['Listed compensation', job.pay], ['Posting ID', job.posting_id],
   ];
-  const history = [
-    ['Source', job.source_label], ['Source type', job.source_kind_label || sourceKinds[job.source_kind]], ['Posting link', hostname], ['Published', posted],
+  const timing = [
+    ['Employer posted', posted || 'Not provided'],
     [sourceLabel, sourceDate !== posted || job.date_kind !== 'published' ? sourceDate : ''],
-    ['First observed', firstSeen], ['Last observed', lastSeen], ['Status', job.status_label],
+    ['First detected', firstSeen || 'Unknown'], ['Last seen', lastSeen || 'Unknown'], ['Source', job.source_label],
+  ];
+  const history = [
+    ['Source type', job.source_kind_label || sourceKinds[job.source_kind]], ['Posting link', hostname],
+    ['Status', job.status_label],
     ['Review status', job.review_status], ['Publication date evidence', job.publication_date_basis],
   ];
   return `${backLink()}
@@ -491,16 +805,18 @@ function detailHTML(job) {
       <h1 tabindex="-1">${safe(job.title)}</h1>
       ${meta(job)}
       ${badges(job, true)}
-      <div class="detail-actions">
+      <nav class="detail-actions" aria-label="Opportunity actions">
         ${original ? `<a class="button dark posting-link" href="${safe(original)}" target="_blank" rel="noopener noreferrer"><span>Open posting site <small>${safe(hostname)}</small></span>${icon('external')}</a>` : ''}
-        <a class="button" href="/agent?job=${encodeURIComponent(job.id)}">Work on this job ${icon('arrow')}</a>
+        <a class="button" data-page="agent" href="/agent?job=${encodeURIComponent(job.id)}">Work on this job ${icon('arrow')}</a>
         <a class="button" href="${safe(resumeUrl)}">Prepare résumé ${icon('arrow')}</a>
         ${bookmarkButton(job, true)}
-      </div>
+      </nav>
+      <p id="detail-feedback" role="status"></p>
     </header>
     <div class="detail-body">
       <div>
         ${job.match_reasons?.length ? `<section><h2>How this fits your search</h2><ul>${job.match_reasons.map(reason => `<li>${safe(reason)}</li>`).join('')}</ul></section>` : ''}
+        <section><h2>Timing and source</h2>${factsHTML(timing)}</section>
         <section aria-labelledby="about-job">
           <h2 id="about-job">${job.description_is_summary ? 'Captured summary' : 'Job description'}</h2>
           <p class="detail-description">${safe(job.description || 'No description was captured. Check the original posting for the role details.')}</p>
@@ -514,6 +830,10 @@ function detailHTML(job) {
           ${job.eligibility_review ? `<p>${safe(job.eligibility_review)}</p>` : ''}
         </section>
         <section><h2>Source and history</h2>${factsHTML(history)}
+          ${job.market_evidence?.length ? `<h3>Market evidence</h3><ul>${job.market_evidence.map(proof => {
+            const url = externalURL(proof.url);
+            return `<li>${url ? `<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(proof.label)}</a>` : safe(proof.label)}</li>`;
+          }).join('')}</ul>` : ''}
           ${job.identity_review ? `<p><strong>Identity needs review</strong> · ${safe(job.identity_review)}</p>` : ''}
           ${job.provenance?.length > 1 ? `<h3>Seen across sources</h3><ul>${job.provenance.map(p => {
             const url = externalURL(p.url);
@@ -533,6 +853,7 @@ async function loadDetail({focus = false} = {}) {
   const id = state.job;
   detailJob = null;
   detail.setAttribute('aria-busy', 'true');
+  detail.scrollTop = 0;
   detail.innerHTML = backLink() + '<p class="loading">Loading job details…</p>';
   try {
     const {job} = await getJSON(root + '/' + encodeURIComponent(id), {signal: request.signal});
@@ -555,19 +876,25 @@ async function loadDetail({focus = false} = {}) {
   }
 }
 
-function render(options) {
+function render(options = {}) {
   updateAgentNavigation();
-  $('#browse').hidden = Boolean(state.job);
-  $('#detail').hidden = !state.job;
+  const detail = $('#detail');
   if (state.job) {
     clearTimeout(searchTimer);
-    listRequest?.abort();
-    if (options?.focus) window.scrollTo(0, 0);
-    loadDetail(options);
+    if (!listLoaded) {
+      paintControls();
+      loadList();
+    }
+    $('#cards').setAttribute('aria-busy', 'true');
+    for (const row of document.querySelectorAll('.record')) row.classList.toggle('selected', row.dataset.id === state.job);
+    detail.hidden = false;
+    if (!detail.open) detail.showModal();
+    loadDetail({focus: true});
   } else {
+    if (detail.open) detail.close();
+    detail.hidden = true;
     detailRequest?.abort();
-    document.title = 'Discover jobs · RoleTrail';
-    currentFacets = {};
+    document.title = 'Opportunities · RoleTrail';
     paintControls();
     loadList(options);
   }
@@ -588,6 +915,7 @@ function paintBookmarkButtons(id, saved) {
 
 async function updateBookmark(id, saved) {
   if (bookmarkPending.has(id)) return;
+  const focused = document.activeElement?.dataset?.bookmark === id ? document.activeElement : null;
   bookmarkPending.add(id);
   paintBookmarkButtons(id);
   try {
@@ -596,9 +924,11 @@ async function updateBookmark(id, saved) {
     });
     const listing = listJobs.find(candidate => candidate.id === id);
     if (listing) listing.saved = job.saved;
+    lastSnapshot = '';
     if (detailJob?.id === id) detailJob.saved = job.saved;
     paintBookmarkButtons(id, job.saved);
     $('#announcements').textContent = job.saved ? 'Job saved.' : 'Job removed from saved jobs.';
+    if (state.job === id && $('#detail-feedback')) $('#detail-feedback').textContent = '';
     if (feedTotals.has('saved')) {
       feedTotals.set('saved', Math.max(0, feedTotals.get('saved') + (job.saved ? 1 : -1)));
       paintFeedTotals();
@@ -607,10 +937,12 @@ async function updateBookmark(id, saved) {
   } catch {
     const message = 'The bookmark couldn’t be updated. Try again.';
     $('#announcements').textContent = message;
-    $('#scan-status').textContent = message;
+    if (state.job === id && $('#detail-feedback')) $('#detail-feedback').textContent = message;
+    else $('#scan-status').textContent = message;
   } finally {
     bookmarkPending.delete(id);
     paintBookmarkButtons(id);
+    if (focused?.isConnected && document.activeElement === document.body) focused.focus({preventScroll:true});
   }
 }
 
@@ -686,36 +1018,53 @@ $('#search-form').addEventListener('submit', event => {
   applySearch($('#query').value);
 });
 $('#filters-toggle').addEventListener('click', () => showFilters($('#extra-filters').hidden));
-document.addEventListener('keydown', event => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-    event.preventDefault();
-    $('#query').focus();
+$('#refresh-list').addEventListener('click', () => loadList());
+$('#detail').addEventListener('cancel', event => {
+  event.preventDefault();
+  $('#detail [data-back]')?.click();
+});
+$('#detail').addEventListener('click', event => {
+  if (event.target === $('#detail') && event.clientX < $('#detail').getBoundingClientRect().left) {
+    $('#detail [data-back]')?.click();
   }
 });
-window.addEventListener('storage', event => {
-  if (event.key === 'roletrail-theme') syncTheme(event.newValue === 'dark' ? 'dark' : 'light');
+$('#cards').addEventListener('click', event => {
+  if (!event.target.closest('a,button') && !window.getSelection()?.toString()) {
+    event.target.closest('article')?.querySelector('h3 a')?.click();
+  }
 });
 document.addEventListener('change', event => {
   const field = event.target.dataset.select;
-  if (field) setState({[field]: event.target.value, page: 1});
+  if (field === 'sort') {
+    const [sort, reverse] = event.target.value.split(':');
+    const direction = reverse ? (defaultDirection(sort) === 'asc' ? 'desc' : 'asc') : '';
+    setState({sort, direction, page: 1});
+  } else if (field && Object.hasOwn(filters, field)) {
+    setState({[field]: event.target.value, page: 1});
+  }
 });
 document.addEventListener('click', event => {
   const action = event.target.closest('button, a');
   if (!action) return;
   if (action.tagName === 'A' && (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) return;
   const data = action.dataset;
-  if (action.id === 'theme-toggle') {
-    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    syncTheme(theme);
-    savePreference('roletrail-theme', theme);
+  if (!action.closest('.workspace') && !data.feedNav) return;
+  if (data.order) {
+    const sort = data.order;
+    const direction = sort === effectiveSort() ? (effectiveDirection() === 'asc' ? 'desc' : 'asc') : '';
+    setState({sort, direction, page: 1});
+  } else if (data.preset) {
+    clearTimeout(searchTimer);
+    setState({...clearFilters, preset: data.preset, view: 'all', saved: false, sort: '', page: 1});
   } else if (data.layout) {
     syncLayout(data.layout);
-    savePreference('roletrail-results-layout', data.layout);
+    savePreference(layoutKey, data.layout);
+    drawResults();
   } else if (data.feedNav) {
     event.preventDefault();
     clearTimeout(searchTimer);
     const saved = data.feedNav === 'saved';
-    setState({job: '', view: saved ? 'all' : data.feedNav, saved, q: '', page: 1, sort: '',
+    setState({preset: '', job: '', view: saved ? 'all' : data.feedNav, saved, q: '', page: 1, sort: '',
       role_family: '', experience: '', work_mode: '', location: ''});
   } else if (data.job) {
     event.preventDefault();
@@ -732,14 +1081,14 @@ document.addEventListener('click', event => {
     updateBookmark(data.bookmark, action.getAttribute('aria-pressed') !== 'true');
   } else if (data.view) {
     event.preventDefault();
-    setState({view: data.view, saved: false, sort: '', page: 1});
+    setState({preset: '', view: data.view, saved: false, sort: '', page: 1});
   } else if (data.field === 'view') {
     const role = data.value === 'for_you' && !['software', 'backend', 'ai_ml', 'agentic_ai'].includes(state.role_family)
       ? '' : state.role_family;
-    setState({view: data.value, role_family: role, saved: false, sort: '', page: 1});
+    setState({preset: '', view: data.value, role_family: role, saved: false, sort: '', page: 1});
   } else if (data.field === 'saved') {
     const saved = !state.saved;
-    setState({saved, view: saved ? 'all' : 'for_you', role_family: '', sort: '', page: 1});
+    setState({preset: '', saved, view: saved ? 'all' : 'for_you', role_family: '', sort: '', page: 1});
   } else if (data.field) {
     setState({[data.field]: data.value, page: 1});
   } else if ('resetExtra' in data) {
@@ -750,7 +1099,7 @@ document.addEventListener('click', event => {
     $('#results-title').focus();
   } else if ('reset' in data) {
     clearTimeout(searchTimer);
-    setState({q: '', role_family: '', experience: '', work_mode: '', location: '', page: 1});
+    setState({...clearFilters, page: 1});
   } else if ('retry' in data) {
     render({focus: true});
   } else if ('scan' in data) {
@@ -775,3 +1124,6 @@ render();
 getJSON('/api/task/find').then(task => {
   if (task.state === 'running') scanSources(false, task);
 }).catch(() => {});
+setInterval(autoRefresh, 15000);
+document.addEventListener('visibilitychange', autoRefresh);
+})();

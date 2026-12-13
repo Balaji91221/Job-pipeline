@@ -23,13 +23,13 @@ def pages(monkeypatch, tmp_path):
     return {path: response.text for path, response in result.items()}
 
 
-def test_theme_is_read_before_the_destination_body_and_only_on_ready_pages(pages):
+def test_theme_is_read_before_the_destination_body_including_workbench(pages):
     for page in pages.values():
         assert page.count('data-workspace-theme') == 1
         assert page.index('data-workspace-theme') < page.index('</head>') < page.index('<body>')
     legacy = workspace_ui.workspace('<html><head></head><body><!-- WORKSPACE --></body></html>',
                                     "tailor")
-    assert 'data-workspace-theme' not in legacy
+    assert legacy.count('data-workspace-theme') == 1
 
 
 def test_shared_theme_handles_saved_preference_storage_denial_and_other_tabs():

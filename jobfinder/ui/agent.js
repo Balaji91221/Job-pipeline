@@ -1,9 +1,5 @@
 'use strict';
 
-try {
-  if (localStorage.getItem('roletrail-theme') === 'dark') document.documentElement.dataset.theme = 'dark';
-} catch { /* The page works without local storage. */ }
-
 const $ = selector => document.querySelector(selector);
 let selectedJob = new URLSearchParams(location.search).get('job') || '';
 const inactive = new Set(['closed', 'expired', 'archived', 'withdrawn']);

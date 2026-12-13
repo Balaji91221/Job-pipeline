@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import signal
@@ -13,7 +13,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import (config, connector_vault, market, monitor_delivery, monitor_state as state,
+from . import (config, connector_vault, market, monitor_changes as changes, monitor_delivery, monitor_state as state,
                priority_prepare, provider_setup_service, watch)
 from .monitor_state import status_report
 
@@ -39,6 +39,10 @@ class Settings:
     sources: tuple[Source, ...]
     delivery: str
     prepare: bool
+    scope: str = "profile"
+    change_alerts: bool = False
+    collection: bool = False
+    applications: bool = False
 
 
 def telegram_ready():
@@ -63,8 +67,16 @@ def load_settings(directory: Path | None = None, *, preview=False):
         options = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     except (OSError, ValueError):
         raise ValueError("Check the JSON in private/monitor.json.") from None
-    if not isinstance(options, dict) or set(options) - {"boards","delivery","prepare"}:
-        raise ValueError("Use only boards, delivery and prepare in private/monitor.json.")
+    return settings_from_options(directory, options, preview=preview)
+
+
+def settings_from_options(directory, options, *, preview=False):
+    if not isinstance(options, dict) or set(options) - {"boards","delivery","prepare","scope","change_alerts"}:
+        raise ValueError("Use only boards, delivery, prepare, scope and change_alerts in private/monitor.json.")
+    scope = options.get("scope", "profile")
+    alerts = options.get("change_alerts", False)
+    if scope not in ("profile", "bengaluru_tech") or type(alerts) is not bool:
+        raise ValueError("Check scope and change_alerts in private/monitor.json.")
     boards = options.get("boards", DEFAULT_BOARDS)
     delivery = options.get("delivery", "auto")
     prepare = options.get("prepare", True)
@@ -91,7 +103,7 @@ def load_settings(directory: Path | None = None, *, preview=False):
         raise ValueError("Telegram is required. Set the personal bot and chat ID in .env.")
     else:
         delivery = "preview"
-    return Settings(tuple(sources), delivery, prepare)
+    return Settings(tuple(sources), delivery, prepare, scope, alerts)
 
 
 def _fetch(source, raw):
@@ -133,7 +145,7 @@ class Observation:
     failed: bool = False
 
 
-def poll(source, prepare, *, fetch=None, clock=time.time):
+def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notify=False):
     """One claimed request per board. Keep slow and failing feeds independent."""
     raw = {} if prepare else None
     attempted = False
@@ -148,11 +160,16 @@ def poll(source, prepare, *, fetch=None, clock=time.time):
             limited = True
             raise
 
+    def snapshot(db, board, rows, now, baseline, match):
+        changes.observe(db, board, rows, now, baseline, match, raw, notify)
+
     with closing(state.connect()) as db:
         try:
             watch._scan(db, source.board, source.company, int(clock()), source.seconds,
                         read, False, True, None, {}, include_delayed=True,
-                        observe_only=True, cooldown_key=source.platform, observation_clock=clock)
+                        observe_only=True, cooldown_key=source.platform, observation_clock=clock,
+                        target=changes.bengaluru_tech if scope == "bengaluru_tech" else None,
+                        on_snapshot=snapshot)
         except watch.WatchError:
             now = int(clock())
             state.record_failure(db, source, now, limited)
@@ -189,9 +206,30 @@ def deliver_one(evidence):
         return state.dispatch(db, int(time.time()), evidence)
 
 
+def service_tick(name, stop):
+    """One opt-in task per tick. Never log external payloads or contact details."""
+    if stop.is_set():
+        return
+    try:
+        if name == "collection":
+            from . import collection
+
+            collection.run_due(stop=stop, sources=tuple(collection.PROVENANCE))
+        elif name == "applications":
+            from .approvals import worker_tick
+
+            worker_tick()
+    except Exception:
+        print(f"{name.capitalize()} tick failed. Check the local dashboard.", flush=True)
+
+
 def run(settings, *, once=False, stop=None):
     """Poll different hosts concurrently. Serialize same-host traffic and delivery."""
     stop = stop or threading.Event()
+    if once:
+        settings = replace(settings, collection=False, applications=False)
+    services = {name: 0 for name in ("collection", "applications") if getattr(settings, name)}
+    running = {}
     with state.singleton(), closing(state.connect()) as db:
         state.start(db, settings, int(time.time()))
         evidence = market.load_evidence()
@@ -201,7 +239,8 @@ def run(settings, *, once=False, stop=None):
         try:
             with (ThreadPoolExecutor(max_workers=4, thread_name_prefix="source") as pool,
                   ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio") as studio,
-                  ThreadPoolExecutor(max_workers=1, thread_name_prefix="alerts") as alerts):
+                  ThreadPoolExecutor(max_workers=1, thread_name_prefix="alerts") as alerts,
+                  ThreadPoolExecutor(max_workers=2, thread_name_prefix="services") as jobs):
                 sending = None
                 last_beat = 0
                 while not stop.is_set():
@@ -209,6 +248,10 @@ def run(settings, *, once=False, stop=None):
                     if now - last_beat >= 10 or last_beat > now:
                         state.beat(db, now)
                         last_beat = now
+                    for name, next_tick in services.items():
+                        if time.monotonic() >= next_tick and (name not in running or running[name].done()):
+                            running[name] = jobs.submit(service_tick, name, stop)
+                            services[name] = time.monotonic() + 60
                     for source, future in list(fetching.items()):
                         if not future.done():
                             continue
@@ -242,7 +285,9 @@ def run(settings, *, once=False, stop=None):
                             continue
                         checked.add(source)
                         busy.add(source.platform)
-                        fetching[source] = pool.submit(poll, source, settings.prepare)
+                        fetching[source] = pool.submit(
+                            poll, source, settings.prepare, scope=settings.scope,
+                            notify=settings.change_alerts and settings.delivery == "telegram")
                     done = once and not pending and not fetching and not preparing
                     if settings.delivery == "telegram" and not stop.is_set():
                         if sending is not None and sending.done():
@@ -269,8 +314,14 @@ def run(settings, *, once=False, stop=None):
 def describe(settings):
     print(f"{len(settings.sources)} sources · {settings.delivery} · "
           f"local capture {'on' if settings.prepare else 'off'}")
+    print(f"Scope: {settings.scope} · Telegram changes: "
+          f"{'on' if settings.change_alerts and settings.delivery == 'telegram' else 'off'}")
     if settings.delivery == "preview":
-        print("Preview only. No phone alerts. Configure your private Telegram bot and chat.")
+        print("Telegram preview only. No phone alerts. Configure your private Telegram bot and chat.")
+    if settings.collection:
+        print("Mail and social collection enabled for previously opted-in schedules.")
+    if settings.applications:
+        print("Authorized application worker enabled. Approved email can be sent independently of Telegram.")
     if settings.prepare and not priority_prepare.MASTER.is_file():
         print("Jobs will be saved without drafts. Add private/priority-master.txt for Studio.")
     for source in settings.sources:
@@ -284,9 +335,16 @@ def main(argv=None):
         cmd = commands.add_parser(name)
         cmd.add_argument("--preview", action="store_true", help="disable sending while recording matches")
         if name == "run":
+            cmd.add_argument("--with-collection", action="store_true",
+                             help="process enabled mail and social schedules")
+            cmd.add_argument("--with-applications", action="store_true",
+                             help="process explicitly authorized application jobs")
             cmd.add_argument("--once", action="store_true", help="check currently due sources once")
     for name in ("boards", "chat-id", "health", "status", "test-alert", "uncertain"):
         commands.add_parser(name)
+    updates = commands.add_parser("resolve-change")
+    updates.add_argument("id", type=int)
+    updates.add_argument("verdict", choices=["accepted", "dismiss"])
     resolution = commands.add_parser("resolve")
     resolution.add_argument("board")
     resolution.add_argument("ident")
@@ -311,6 +369,16 @@ def main(argv=None):
                     for row in db.execute("""SELECT board,ident,url FROM priority_posts
                                              WHERE state='uncertain' ORDER BY first_seen"""):
                         print(json.dumps(list(row)))
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='monitor_events'").fetchone():
+                        for row in db.execute("SELECT id,board,ident FROM monitor_events WHERE status='uncertain'"):
+                            print(json.dumps(["change", *row]))
+            return 0
+        if args.command == "resolve-change":
+            if not watch.STATE.exists():
+                raise ValueError("No monitor database found.")
+            with state.singleton(), closing(state.connect()) as db:
+                changes.resolve(db, args.id, args.verdict == "accepted", int(time.time()))
+            print("Change delivery state updated. No alert sent.")
             return 0
         if args.command == "resolve":
             print(state.resolve(args.board, args.ident, args.verdict == "accepted"))
@@ -325,6 +393,10 @@ def main(argv=None):
             print(f"Telegram test {result.status}.")
             return int(result.status != "accepted")
         settings = load_settings(preview=args.preview)
+        if args.command == "run" and (args.with_collection or args.with_applications):
+            if args.once or args.preview:
+                raise ValueError("Optional workers require a continuous run without --preview.")
+            settings = replace(settings, collection=args.with_collection, applications=args.with_applications)
         describe(settings)
         if any(s.page for s in settings.sources):
             from .discover import crawl_pages

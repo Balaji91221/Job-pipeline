@@ -1,5 +1,9 @@
 # RoleTrail
 
+[Graphite & Cobalt design system](DESIGN.md) · [Applications, approvals and source coverage](docs/graphite-workflows.md) · [Continuous monitoring without Docker](docs/monitor-no-docker.md)
+
+Use Ctrl+K or ⌘K to search the workspace. Open **All jobs** to save a view or **Applications** to switch between table and board. Reviewed email delivery is optional and off by default. No access tokens are required to open the local workspace.
+
 [Continuous job alerts and optional Crawl4AI](docs/continuous-monitor.md) · [Windows and Docker setup](docs/monitor-hosting.md)
 
 For the new continuous worker, use this checkout or the complete monitor ZIP. Open [Priority monitor](http://127.0.0.1:8765/monitor) in your local dashboard to check the last poll and alert status. Run **one** worker per private database. Stop old priority watch schedules before switching.

@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS tracker_details (
     posting TEXT, receipt TEXT, filename TEXT,
     sha TEXT REFERENCES tracker_files(sha), follow_up TEXT
 );
+CREATE TABLE IF NOT EXISTS tracker_answers (
+    app INTEGER PRIMARY KEY REFERENCES applications(id),
+    saved TEXT NOT NULL, content BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tracker_history (
     id INTEGER PRIMARY KEY, app INTEGER NOT NULL REFERENCES applications(id),
     recorded TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL

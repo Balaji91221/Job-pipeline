@@ -474,11 +474,21 @@ def _presentation(row):
 
 
 
+def _profile_fit(personal, status):
+    # The rank is a categorical match signal, never a probability of hiring.
+    if personal is None or status in _INACTIVE or status == "applied":
+        return "unavailable"
+    if not personal[0]:
+        return "outside"
+    return "matches" if personal[1] >= 30 else "review"
+
+
 def _item(row, presentation, status, saved, personal, *, detail=False):
     _, priority, reasons = personal if personal else (False, 0, [])
     return {
         **presentation, "status": status, "status_label": _STATUS_LABELS[status],
         "saved": not saved.isdisjoint(row["alias_ids"]),
+        "profile_fit": _profile_fit(personal, status),
         "identity_review": row["identity_review"], "source_count": len({s["source"] for s in row["provenance"]}),
         **({"provenance": row["provenance"], "alias_ids": row["alias_ids"]} if detail else {}), "_priority": priority, "match_reasons": reasons,
         "description": (row.get("description") or "") if detail else "",
@@ -488,7 +498,7 @@ def _item(row, presentation, status, saved, personal, *, detail=False):
 
 
 def _public_item(item):
-    return {key: value for key, value in item.items() if key != "_priority"}
+    return {key: value for key, value in item.items() if not key.startswith("_")}
 
 
 def _saved_ids(conn):
@@ -507,6 +517,48 @@ def _matches(item, filters, *, except_field=None):
                for field, value in filters.items())
 
 
+def _matches_preset(item, preset, evidence):
+    if preset == "ai":
+        return item["role_family"] in {"ai_ml", "agentic_ai"}
+    if preset in {"sde", "backend"}:
+        return item["role_family"] == ("software" if preset == "sde" else "backend")
+    if preset == "international_remote":
+        # A market label identifies geography, not the candidate's work authorization.
+        return item["market"] in {"remote_worldwide", "remote_us", "remote_other"}
+    if preset in {"startups", "enterprise"}:
+        kind = "startup" if preset == "startups" else "fortune500"
+        return kind in market.segment(item, evidence=evidence)["company_tag_keys"]
+    return True
+
+
+def _sort_catalog(items, sort, direction):
+    # A stable tie-breaker keeps records fixed across pages. Unknown dates go last
+    # in both directions, including on mixed feeds with offsets and date-only values.
+    def timestamp(value):
+        if not value:
+            return float("-inf")
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).timestamp()
+
+    items.sort(key=lambda item: item["id"])
+    if sort != "newest":
+        items.sort(key=lambda item: timestamp(item["first_seen"]), reverse=True)
+    field = {"newest": "first_seen", "posted": "posted_at", "updated": "last_seen"}.get(sort)
+    reverse = direction == "desc" if direction else bool(field or sort == "relevance")
+    if field:
+        items.sort(key=lambda item: timestamp(item[field]), reverse=reverse)
+        if not reverse:
+            items.sort(key=lambda item: not item[field])
+    elif sort == "relevance":
+        items.sort(key=lambda item: item["_priority"], reverse=reverse)
+    elif sort == "title":
+        items.sort(key=lambda item: (item["title"].casefold(), item["company"].casefold()), reverse=reverse)
+    else:
+        field = {"source": "source_label", "mode": "work_mode_label"}.get(sort, sort)
+        items.sort(key=lambda item: item[field].casefold(), reverse=reverse)
+        items.sort(key=lambda item: not item[field])
+
+
 @router.get("/api/catalog/jobs")
 def catalog_jobs(
     view: Literal["for_you", "all"] = "for_you",
@@ -515,7 +567,11 @@ def catalog_jobs(
     experience: str = "",
     work_mode: str = "",
     location: str = "",
-    sort: Literal["newest", "relevance", "title"] | None = None,
+    sort: Literal["newest", "relevance", "title", "company", "location", "mode", "source",
+                  "posted", "updated", "status"] | None = None,
+    direction: Literal["asc", "desc"] | None = None,
+    preset: Literal["ai", "sde", "backend", "startups", "enterprise", "international_remote"] | None = None,
+    explain: bool = False,
     saved: bool = False,
     limit: int = Query(24, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -525,6 +581,7 @@ def catalog_jobs(
     if any(value and value not in FACET_LABELS["location" if field == "market" else field]
            for field, value in selections.items()):
         raise HTTPException(422, "Unknown catalog filter.")
+    evidence = market.load_evidence() if preset in {"startups", "enterprise"} else None
     profile = _profile() if view == "for_you" else None
     now = datetime.now(timezone.utc)
     profile_key = _profile_key(profile, now) if profile else None
@@ -561,7 +618,12 @@ def catalog_jobs(
                 if not personal[0]:
                     continue
             presentation = _cached(_PRESENTATIONS, key, lambda: _presentation(row))
+            if preset and not _matches_preset(presentation, preset, evidence):
+                continue
             item = _item(row, presentation, status, bookmarks, personal)
+            if explain and not profile and status not in _INACTIVE and status != "applied":
+                # Defer assessment until after paging to keep All jobs cheap.
+                item["_assessment"] = (row, key)
             for field in selections:
                 if _matches(item, selections, except_field=field):
                     counts[field][item[field]] += 1
@@ -572,18 +634,28 @@ def catalog_jobs(
                     item["_priority"] += sum(term in heading for term in terms) * 100
                 items.append(item)
     sort = sort or ("relevance" if view == "for_you" else "newest")
-    items.sort(key=lambda item: item["id"])
-    items.sort(key=lambda item: item["first_seen"], reverse=True)
-    if sort == "title":
-        items.sort(key=lambda item: (item["title"].casefold(), item["company"].casefold()))
-    elif sort == "relevance":
-        items.sort(key=lambda item: item["_priority"], reverse=True)
+    _sort_catalog(items, sort, direction)
+    page = items[offset:offset + limit]
+    if explain and not profile:
+        try:
+            profile = load_profile()
+        except (OSError, ValueError):
+            profile = None
+        profile_key = _profile_key(profile, now) if profile else None
+        for item in page:
+            assessment = item.pop("_assessment", None)
+            if assessment and profile:
+                row, key = assessment
+                personal = _cached(_PROFILE_MATCHES, (key, profile_key),
+                                   lambda: _personalize(row, profile, now))
+                item["profile_fit"] = _profile_fit(personal, item["status"])
+                item["match_reasons"] = personal[2]
     facets = {}
     for field, labels in FACET_LABELS.items():
         key = "market" if field == "location" else field
         facets[field] = [{"value": value, "label": label, "count": counts[key][value]}
                          for value, label in labels.items()]
-    return {"jobs": [_public_item(item) for item in items[offset:offset + limit]], "total": len(items),
+    return {"jobs": [_public_item(item) for item in page], "total": len(items),
             "limit": limit, "offset": offset, "facets": facets, "view": view}
 
 
@@ -635,7 +707,9 @@ def _single(row, bookmarks, submitted=frozenset()):
         if profile is not None:
             personal = _cached(_PROFILE_MATCHES, (key, _profile_key(profile, now)),
                                lambda: _personalize(row, profile, now))
-    return {"job": _public_item(_item(row, presentation, status, bookmarks, personal, detail=True))}
+    job = _public_item(_item(row, presentation, status, bookmarks, personal, detail=True))
+    job["market_evidence"] = market.segment(row, evidence=market.load_evidence())["proofs"]
+    return {"job": job}
 
 
 @router.get("/api/catalog/jobs/{job_id}")

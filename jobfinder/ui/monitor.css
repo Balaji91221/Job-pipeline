@@ -9,31 +9,99 @@ main {max-width:1100px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;background:var(--wash);border-radius:8px;padding:18px;margin:12px 0}
 dt {font-size:13px;color:var(--muted)}
 dd {margin:2px 0 0;font-size:16px;font-weight:600}
-section,details {margin-top:28px}
-ul {list-style:none;margin:14px 0 0;padding:0;border-top:1px solid var(--line)}
-li {display:grid;gap:12px;grid-template-columns:1.5fr repeat(3,1fr);padding:15px 0;border-bottom:1px solid var(--line);font-size:14px}
-li>* {min-width:0}
-li:not(:has(div)) {display:block;color:var(--muted)}
-li small {display:block}
-li time,li .cadence {display:inline-block}
-li p.warning {grid-column:1/-1;margin:0}
+main section,main details {margin-top:28px}
+main ul {list-style:none;margin:14px 0 0;padding:0;border-top:1px solid var(--line)}
+main li {display:grid;gap:12px;grid-template-columns:1.5fr repeat(3,1fr);padding:15px 0;border-bottom:1px solid var(--line);font-size:14px}
+main li>* {min-width:0}
+main li:not(:has(div)) {display:block;color:var(--muted)}
+main li small {display:block}
+main li time,main li .cadence {display:inline-block}
+main li p.warning {grid-column:1/-1;margin:0}
 .job-actions {display:flex;grid-column:1/-1;flex-wrap:wrap;gap:8px;color:var(--muted)}
 .job-actions .review {background:var(--primary);color:var(--inverse);border-color:var(--primary)}
 .job-actions .review:hover {filter:brightness(1.1)}
-details summary {font-weight:600}
-details[open] p {margin:14px 0 5px}
-details code {display:block;background:var(--wash);padding:9px 12px;border-radius:6px}
+main details summary {font-weight:600}
+main details[open] p {margin:14px 0 5px}
+main details code {display:block;background:var(--wash);padding:9px 12px;border-radius:6px}
 @media (max-width:990px) {
-  li {grid-template-columns:repeat(3,minmax(0,1fr))}
-  li div:first-child {grid-column:1/-1}
+  main li {grid-template-columns:repeat(3,minmax(0,1fr))}
+  main li div:first-child {grid-column:1/-1}
 }
 @media (max-width:640px) {
-  li {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-  li div:nth-child(4) {grid-column:1/-1}
-  li div:nth-child(4) small:first-child {display:inline;margin-right:10px}
+  main li {grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  main li div:nth-child(4) {grid-column:1/-1}
+  main li div:nth-child(4) small:first-child {display:inline;margin-right:10px}
   .job-actions .action {flex:1;min-height:44px;padding-inline:8px}
   dl {display:block;padding:14px}
   dl div {display:flex;justify-content:space-between;align-items:baseline;gap:12px}
   dl div+div {margin-top:8px}
   dd {font-size:14px;text-align:right}
+}
+
+/* Monitor surfaces follow the workspace palette, including system mode. */
+main {
+  --ink:var(--rt-ink);--muted:var(--rt-secondary);--hint:var(--rt-muted);
+  --line:var(--rt-border);--surface:var(--rt-surface);--wash:var(--rt-soft);
+  --border:var(--rt-line);--primary:var(--rt-link);--warning:var(--rt-warning-text);
+  font:14px/1.5 var(--rt-font);color:var(--ink);max-width:1240px;
+  padding:clamp(18px,3vw,38px) clamp(18px,3.8vw,50px) 64px;
+}
+body {background:var(--rt-surface)}
+main h1 {font-size:25px;font-weight:650}
+main h2 {font-size:17px;font-weight:620;letter-spacing:-.35px}
+main h2 span {font-size:13px;font-weight:500;color:var(--muted);margin-left:4px}
+main h3 {font-size:14px;font-weight:590}
+main p,main .heading p {font-size:13px}
+main p:empty, .diff:empty {display:none}
+main .tabs {margin-top:14px;gap:22px}
+main .tabs a {font-size:13px;font-weight:540}
+.monitor-actions,.jump,.config-check {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+main .jump {gap:16px}
+main .jump a,.source-link {font-size:13px;text-decoration:none}
+main .jump a:hover,.source-link:hover {text-decoration:underline}
+main button.primary,.job-actions .review {font:550 13px/1.3 var(--rt-font);padding:8px 14px;background:var(--rt-action);color:var(--rt-action-text);border-color:var(--rt-action)}
+main button.primary:hover,.job-actions .review:hover {background:var(--rt-action-hover);filter:none}
+#snapshot {margin-top:22px}
+#snapshot .state {font-size:15px;letter-spacing:-.1px}
+#snapshot .state:before {width:8px;height:8px}
+#snapshot dl {background:transparent;border-block:1px solid var(--line);border-radius:0;gap:0;padding:14px 0}
+#snapshot dd {font-size:14px;font-weight:550}
+#snapshot li {font-size:13px;padding:12px 0}
+#snapshot li:has(div):hover {background:var(--wash)}
+#snapshot time, #snapshot .cadence, main details code, .board-list small {
+  font:12px/1.6 var(--rt-mono,ui-monospace,monospace);letter-spacing:-.15px;
+}
+#snapshot .diff {grid-column:1/-1;color:var(--muted)}
+main .inline {display:inline;padding:2px 4px}
+main details summary {cursor:pointer}
+main dialog {border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:20px 24px;
+  border-radius:12px;width:min(630px,96vw);max-width:96vw;max-height:94vh;max-height:94dvh;
+  box-shadow:0 16px 55px rgba(12,17,28,.17);overflow:auto;overscroll-behavior:contain}
+main dialog::backdrop {background:rgba(13,18,28,.34)}
+main dialog input:not([type=checkbox]),main dialog select {
+  font:13px/1.5 var(--rt-font);padding:7px 9px;border-radius:6px;
+  background:var(--surface);color:var(--ink);border:1px solid var(--rt-control);width:100%;min-width:0;
+}
+.config-grid {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0 7px}
+.config-grid label {font-size:13px;font-weight:550;min-width:0}
+.config-grid select {display:block;margin-top:5px}
+.config-check {font-size:13px;flex-wrap:nowrap;cursor:pointer;min-height:28px}
+.board-toolbar {margin:16px 0 6px;font-size:13px;font-weight:520}
+.board-list {max-height:clamp(130px,26vh,340px);overflow:auto;overscroll-behavior:contain;margin:8px 0;border-block:1px solid var(--line)}
+.board-list>div {display:grid;grid-template-columns:minmax(0,1fr) 80px 28px;gap:7px;align-items:center;font-size:12px;padding:7px 4px}
+.board-list>div+div {border-top:1px solid var(--line)}
+.board-list>div:hover {background:var(--wash)}
+.board-list label {display:flex;gap:10px;align-items:center;font-size:13px;cursor:pointer;min-width:0}
+.board-list small {display:block}
+.board-list input:disabled {opacity:.58}
+.form-end {margin-top:18px}
+@media(max-width:640px){
+  .monitor-actions {width:100%}
+  .monitor-actions>* {flex:1;min-height:40px}
+  main dialog {padding:14px}
+  .config-grid {grid-template-columns:1fr;gap:8px}
+  .board-list>div {grid-template-columns:minmax(0,1fr) 66px 24px}
+  main dialog input:not([type=checkbox]),main dialog select {font-size:16px;padding:6px}
+  .form-end button {flex:1;min-height:44px}
+  main .inline {overflow-wrap:anywhere}
 }

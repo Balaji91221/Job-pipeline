@@ -10,6 +10,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urldefrag
 
@@ -216,7 +217,7 @@ def alert_text(row, board, company, evidence):
 
 def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evidence,
           *, prefer_india=False, include_delayed=False, observe_only=False,
-          cooldown_key=None, observation_clock=None):
+          cooldown_key=None, observation_clock=None, target=None, on_snapshot=None):
     preferences, _ = search_settings(search_preferences_path())
     platform = cooldown_key or board.partition(":")[0]
     # Persist the claim before I/O, so overlapping scheduler invocations skip.
@@ -261,10 +262,18 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
         # transition only. Never shorten a claim or relax posting freshness.
         gap_limit = 2 * DAY
     baseline = previous is None or now - previous > gap_limit
+
+    @lru_cache(maxsize=4096)
+    def match(title, location):
+        return target(title, location, preferences) if target else _target(title, preferences)
+
     with db:
+        if on_snapshot:
+            db.execute("BEGIN IMMEDIATE")
+            on_snapshot(db, board, rows, now, baseline, match)
         db.execute("UPDATE priority_posts SET live=0 WHERE board=?", (board,))
         pending = {r["ident"]: r for r in db.execute("""
-            SELECT ident,title,first_seen,published,state FROM priority_posts
+            SELECT ident,title,location,first_seen,published,state FROM priority_posts
             WHERE board=? AND state IN ('ready','undated','non_target')""", (board,))}
         for ident, (title, loc, url, pub, end) in rows.items():
             live = int(end is None or end > now)
@@ -283,9 +292,10 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
                 state = "held"
             elif pub is not None and not floor <= pub <= now:
                 state = "backfill"
-            elif prior and prior["state"] == "non_target" and prior["title"] == title:
+            elif (prior and prior["state"] == "non_target" and prior["title"] == title
+                  and (not target or prior["location"] == loc)):
                 state = "non_target"
-            elif not _target(title, preferences):
+            elif not match(title, loc):
                 state = "non_target"
             else:
                 state = "undated" if pub is None else "ready"

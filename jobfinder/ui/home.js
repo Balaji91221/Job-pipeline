@@ -38,7 +38,6 @@ let snapshot;
 let activeFilter = 'all';
 let roleLimit = 6;
 let importLimit = 3;
-const themeKey = 'roletrail-theme';
 const catalogUrl = '/api/catalog/jobs?view=for_you&limit=100';
 
 let scanReady = false;
@@ -320,7 +319,8 @@ function roleRow(role) {
     : posting ? `<a href="${safe(posting)}" class="icon-link" target="_blank" rel="noopener noreferrer"
       aria-label="Open employer posting for ${safe(role.title)}">${arrows('external')}</a>` : '';
   return `<article class="role-row${role.catalog ? ' catalog-row' : ''}">
-    <div class="role-meta">
+    <div class="role-meta identity">
+      ${window.RoleTrail.employerMark(role.company)}
       <a class="role-title" href="${safe(review)}">${safe(role.title)}</a>
       <p>${safe(role.company)}${skills ? `<span class="skills"> · ${safe(skills)}</span>` : ''}</p>
     </div>
@@ -608,26 +608,6 @@ async function beginScan() {
   }
   await monitorScan();
 }
-
-function paintTheme(dark) {
-  const root = document.documentElement;
-  root.dataset.theme = dark ? 'dark' : 'light';
-  $('#theme-toggle').setAttribute('aria-pressed', String(dark));
-  const meta = $('meta[name="theme-color"]');
-  meta.content = dark ? '#15181e' : '#fafafa';
-}
-
-paintTheme(document.documentElement.dataset.theme === 'dark');
-$('#theme-toggle').addEventListener('click', () => {
-  const dark = document.documentElement.dataset.theme !== 'dark';
-  paintTheme(dark);
-  try {
-    localStorage.setItem(themeKey, dark ? 'dark' : 'light');
-  } catch {}
-});
-window.addEventListener('storage', event => {
-  if (event.key === themeKey) paintTheme(event.newValue === 'dark');
-});
 
 $('#brief-action').addEventListener('click', beginScan);
 $('#scan-button').addEventListener('click', beginScan);

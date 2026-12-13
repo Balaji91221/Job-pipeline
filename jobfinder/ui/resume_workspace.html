@@ -2,40 +2,139 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Résumé studio · RoleTrail</title><style>/* STYLE */</style></head>
 <body><!-- WORKSPACE -->
-<main><a class="back" href="/jobs?view=all">← All jobs</a>
-<header><p class="eyebrow">Résumé studio</p><h1 id="heading">Prepare a résumé</h1><p id="context" class="muted"></p></header>
-<div id="hub" hidden><a class="action" href="/jobs?view=all">Choose a job</a>
-<section><h2>Recently saved versions</h2><div id="recent"></div></section></div>
-<div id="studio" hidden>
-<section id="source-section"><h2>Source material</h2>
-<p class="muted">Your master and the job description are saved privately on this computer with each version.</p>
-<div id="posting-change" class="analysis" hidden>
-<p role="alert"><strong>The employer posting changed.</strong> Check the role, location and requirements, then prepare a new draft for review. The previous version stays in history.</p>
-<button id="swap-jd" class="secondary" type="button" aria-controls="jd">Load current job description</button>
-<p id="jd-choice" class="hint" role="status"></p>
-</div>
-<div class="inputs">
-<div><label for="master">Master résumé</label><p class="hint" id="master-hint">Start with your name. Keep headings and dates on separate lines. Prefix achievement bullets with a dash.</p>
-<textarea id="master" rows="12" maxlength="45000" aria-describedby="master-hint" spellcheck="false"></textarea>
-<button id="reuse" class="link" type="button">Use my last saved master</button></div>
-<div><label for="jd">Job description</label><p class="hint" id="jd-hint">Check the captured text or paste the full employer description before preparing your draft.</p>
-<textarea id="jd" rows="12" maxlength="65000" aria-describedby="jd-hint"></textarea></div>
-</div><button type="button" id="prepare" class="action">Prepare draft</button></section>
+<main id="resume-main">
+  <div class="trail">
+    <a href="/resume"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4"/></svg>Résumé studio</a>
+    <span aria-hidden="true">/</span><span id="trail-title">Versions</span>
+    <a class="end" href="/jobs?view=all">All jobs <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
+  </div>
+  <header class="spread">
+    <div><h1 id="heading">Résumé versions</h1><p id="context" class="muted"></p></div>
+    <button type="button" id="choose-job" class="action" aria-controls="job-picker" aria-expanded="false" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Choose a job
+    </button>
+    <div class="group"><span id="version" hidden></span><a id="to-history" class="secondary" href="#history-section" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5m-5 0a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>History
+    </a></div>
+  </header>
+  <section id="hub" hidden>
+    <div id="job-picker" hidden>
+      <h2>Choose a job</h2>
+      <form class="group section-title" id="job-search">
+        <input type="search" id="job-query" aria-label="Search job descriptions, titles and companies" placeholder="Search job descriptions, titles and companies" maxlength="150">
+        <label class="check"><input id="saved-only" type="checkbox">Saved jobs only</label>
+        <button type="submit" class="secondary">Search</button>
+      </form>
+      <p class="muted" id="picker-message" role="status"></p>
+      <div id="picker-results"></div>
+      <div class="group" id="picker-pager" hidden>
+        <span id="picker-count" class="muted" role="status"></span>
+        <button class="secondary" id="previous" type="button">Previous</button>
+        <button class="secondary" id="next" type="button">Next</button>
+      </div>
+    </div>
+    <div id="recent-versions" hidden>
+      <div class="spread section-title">
+        <h2>Recently saved <span id="recent-count" class="muted" role="status"></span></h2>
+        <div class="group">
+          <input id="search" type="search" placeholder="Find a role or company" aria-label="Search recent versions">
+          <select id="status" aria-label="Filter by approval"><option value="">All versions</option><option>Draft</option><option>Approved</option></select>
+        </div>
+      </div>
+      <div id="recent"></div>
+    </div>
+  </section>
+  <div id="studio" hidden>
+    <details id="source-section" open>
+      <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>Source material <span class="muted" id="source-state">Master résumé and job description</span></summary>
+      <div class="source-content">
+        <div id="posting-change" hidden>
+          <p role="alert"><strong>The employer posting changed.</strong> Check the role, location and requirements, then prepare a new draft. Your previous version stays in history.</p>
+          <button id="swap-jd" class="secondary" type="button" aria-controls="jd">Load current job description</button>
+          <p id="jd-choice" class="hint" role="status"></p>
+        </div>
+        <div class="inputs">
+          <div>
+            <div class="spread"><label for="master">Master résumé</label><button id="reuse" class="link" type="button" hidden>Use last saved master</button></div>
+            <p class="hint" id="master-hint">Start with your name. Keep headings and dates on separate lines. Start each achievement with a dash.</p>
+            <textarea id="master" rows="14" maxlength="45000" aria-describedby="master-hint" placeholder="Paste your master résumé here" spellcheck="false"></textarea>
+          </div>
+          <div>
+            <div class="spread"><label for="jd">Job description</label></div>
+            <p class="hint" id="jd-hint">Check the captured text against the employer’s full description. Add any missing requirements.</p>
+            <textarea id="jd" rows="14" maxlength="65000" aria-describedby="jd-hint" placeholder="Paste the employer’s job description here"></textarea>
+          </div>
+        </div>
+        <div class="spread">
+          <p class="hint privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Both texts are saved privately on this computer with each version.</p>
+          <button type="button" id="prepare" class="action">Prepare draft</button>
+        </div>
+      </div>
+    </details>
 
-<section id="review" hidden><div class="section-title"><h2>Review your draft</h2><span id="version" class="badge"></span></div>
-<div class="review-grid"><div><label for="draft">Résumé text</label><p class="hint" id="draft-hint">Remove or restore complete master bullets in their original order. Correct names, titles, dates and facts in the master.</p>
-<textarea rows="18" maxlength="45000" id="draft" aria-describedby="draft-hint" spellcheck="false"></textarea>
-<button id="save" type="button" class="secondary">Save edits</button></div>
-<aside class="analysis"><h3>Keyword coverage</h3><p id="score"></p><p class="hint">Both scores count the same recognized skill terms in this job description. Repeated terms count once.</p>
-<h4>Evidence in this draft</h4><ul id="evidence"></ul><h4>Terms missing from the draft</h4><p id="missing"></p>
-<h4>PDF readability</h4><p id="layout"></p></aside></div>
-<div class="approval"><label class="check"><input id="reviewed" type="checkbox"> I have read this version and verified every claim.</label>
-<button id="approve" type="button" class="action">Approve this version</button><div id="downloads"></div></div></section>
-<section id="history-section" hidden><h2>Version history</h2><div id="history"></div></section>
-</div><p id="notice" role="status" aria-live="polite"></p>
-<dialog id="archive" aria-labelledby="archive-title"><h2 id="archive-title">Saved version</h2>
-<p class="muted" id="archive-source"></p><pre id="archive-draft"></pre>
-<details><summary>Job description used</summary><pre id="archive-jd"></pre></details>
-<p id="archive-pdf"></p><div id="archive-downloads"></div><form method="dialog"><button class="secondary">Close</button></form></dialog>
-<noscript>The résumé editor requires JavaScript in your local browser.</noscript>
+    <section id="review" hidden aria-label="Résumé review">
+      <div class="review-grid">
+        <div id="editor">
+          <div class="spread editor-header">
+            <h2><label for="draft">Résumé text</label></h2>
+            <div class="modes" role="group" aria-label="Review mode">
+              <button type="button" id="edit-mode" aria-pressed="true" aria-controls="draft">Edit</button>
+              <button type="button" id="select-mode" aria-pressed="false" aria-controls="bullets">Bullets</button>
+              <button type="button" id="read-mode" aria-pressed="false" aria-controls="readback">PDF text</button>
+            </div>
+          </div>
+          <div class="editor-body">
+            <p class="hint" id="draft-hint">Remove or restore whole bullets in their original order. Edit the master to change facts.</p>
+            <textarea rows="15" maxlength="45000" id="draft" aria-describedby="draft-hint" spellcheck="false"></textarea>
+            <div id="bullets" hidden></div>
+            <pre id="readback" tabindex="0" aria-label="Text extracted from the exported PDF" hidden></pre>
+          </div>
+          <div class="spread editor-footer">
+            <span class="muted" id="draft-state"></span>
+            <div class="group">
+              <button id="undo" type="button" class="link" hidden>Discard edits</button>
+              <button id="save" type="button" class="secondary">Save edits</button>
+            </div>
+          </div>
+        </div>
+        <aside class="analysis" aria-labelledby="score-title">
+          <div class="spread"><h2 id="score-title">Job keywords</h2><span id="score"></span></div>
+          <p id="pending" class="muted" hidden></p>
+          <div id="checks">
+            <div id="meter" aria-hidden="true"><span id="matched"></span></div>
+            <p class="hint" id="comparison"></p>
+            <h3>In your draft</h3>
+            <ul id="evidence" aria-label="Jump to matching lines"></ul>
+            <h3>Missing from your draft</h3><p id="missing"></p>
+            <div class="pdf-check">
+              <h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5M9 14l2 2 4-5"/></svg>PDF readability</h3>
+              <p class="hint" id="layout"></p>
+              <div id="keyword-block">
+                <h3>PDF keywords</h3><p id="pdf-keywords"></p>
+                <p class="hint">Only terms in both the description and the extracted résumé text are included. Screening tools may ignore metadata.</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+      <div class="approval spread">
+        <label id="check-label" class="check"><input id="reviewed" type="checkbox">I’ve reviewed this version and verified every claim.</label>
+        <button id="approve" type="button" class="action">Approve this version</button>
+        <div id="downloads" class="group"></div>
+      </div>
+    </section>
+    <section id="history-section" tabindex="-1" hidden>
+      <h2>Version history</h2><div id="history"></div>
+    </section>
+  </div>
+  <p id="notice" role="status" aria-live="polite"></p>
+  <dialog id="archive" aria-labelledby="archive-title">
+    <div class="spread"><h2 id="archive-title">Saved version</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+    <p class="muted" id="archive-source"></p><pre id="archive-draft"></pre>
+    <details><summary>Job description used</summary><pre id="archive-jd"></pre></details>
+    <details><summary>Master résumé used</summary><pre id="archive-master"></pre></details>
+    <p id="archive-pdf"></p><h3>PDF keywords</h3><p id="archive-keywords"></p>
+    <div id="archive-downloads" class="group"></div>
+  </dialog>
+  <noscript>Enable JavaScript to use the résumé editor.</noscript>
 </main><script id="initial" type="application/json"><!-- STATE --></script><script>/* SCRIPT */</script></body></html>

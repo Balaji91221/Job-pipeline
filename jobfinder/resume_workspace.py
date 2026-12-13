@@ -7,6 +7,7 @@ import io
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +16,7 @@ import reportlab
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
@@ -23,7 +24,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from starlette.concurrency import run_in_threadpool
 
-from . import catalog, leads, scoring, store
+from . import catalog, leads, pdfmeta, scoring, store
 from .hosted_access import is_hosted, require_owner
 from .workspace_ui import workspace
 
@@ -153,13 +154,20 @@ def _validate_selection(master, draft):
     """A draft can remove whole bullets. Preserve statement wording and the order of employers."""
     retained = iter(line.strip() for line in draft.splitlines() if line.strip())
     current = next(retained, None)
-    for line in (line.strip() for line in master.splitlines() if line.strip()):
+    choices = []
+    for number, raw in enumerate(master.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        if _BULLET.match(line):
+            choices.append({"line": number, "included": line == current})
         if line == current:
             current = next(retained, None)
         elif not _BULLET.match(line):
             raise HTTPException(422, "Keep names, headings, dates and non-bullet lines in their original order. Edit the master to correct facts.")
     if current is not None:
         raise HTTPException(422, "Select whole bullet lines from the master in their original order. Add verified facts to the master first.")
+    return choices
 
 
 @lru_cache(maxsize=1)
@@ -220,23 +228,52 @@ def _pdf(rows):
     return buffer.getvalue()
 
 
-def _reviewed_pdf(draft):
-    """Render the actual export and verify its words survive extraction in draft order."""
+@dataclass(frozen=True)
+class PDFReview:
+    problem: str = ""
+    content: bytes = b""
+    readback: str = ""
+    keywords: tuple[str, ...] = ()
+
+
+def _review_export(row):
+    """Read the final PDF, including its document properties, before sharing any results."""
+    draft = row["draft"]
     rows, problem = _layout(draft)
     if problem:
-        return b"", problem
-    content = _pdf(rows)
+        return PDFReview(problem)
+
+    # New versions freeze the candidate terms with the captured posting. Older approved
+    # versions must keep their original bytes, including the absence of any added tags.
+    candidates = json.loads(row["source_json"]).get("pdf_keywords", [])
+    keywords = pdfmeta.body_keywords(pdfmeta.body_keywords(candidates, row["jd"]), draft)
     try:
-        pages = PdfReader(io.BytesIO(content)).pages
-        if len(pages) != 1:
-            return b"", "The exported PDF must contain exactly one page. Use the UTF-8 text download."
-        extracted = pages[0].extract_text() or ""
+        content = _pdf(rows)
+        reader = PdfReader(io.BytesIO(content))
+        if keywords:
+            writer = PdfWriter(clone_from=reader)
+            writer.add_metadata({"/Keywords": ", ".join(keywords)})
+            buffer = io.BytesIO()
+            writer.write(buffer)
+            content = buffer.getvalue()
+            reader = PdfReader(io.BytesIO(content))
+        if len(reader.pages) != 1:
+            return PDFReview("The exported PDF must contain exactly one page. Use the UTF-8 text download.")
+        extracted = reader.pages[0].extract_text() or ""
+        embedded = (reader.metadata or {}).get("/Keywords") or ""
     except (PyPdfError, ValueError, KeyError, OSError):
-        return b"", "The exported PDF could not be read. Use the UTF-8 text download."
-    # Wrapping and layout whitespace do not change words, punctuation or their order.
+        return PDFReview("The exported PDF could not be read. Use the UTF-8 text download.")
     if extracted.split() != draft.split():
-        return b"", "The exported PDF did not preserve every word in draft order. Use the UTF-8 text download."
-    return content, ""
+        return PDFReview("The exported PDF did not preserve every word in draft order. Use the UTF-8 text download.")
+    if embedded != ", ".join(keywords) or pdfmeta.body_keywords(keywords, extracted) != keywords:
+        return PDFReview("The PDF keywords could not be verified against its visible text. Use the UTF-8 text download.")
+    return PDFReview(content=content, readback=extracted, keywords=tuple(keywords))
+
+
+def version_pdf(row):
+    """Serve the same reviewed artifact to downloads, autofill and application email."""
+    export = _review_export(row)
+    return export.content, export.problem
 
 
 def _metrics(row):
@@ -246,17 +283,22 @@ def _metrics(row):
     lines = row["draft"].splitlines()
     evidence = {word: next((i for i, line in enumerate(lines, start=1)
                             if scoring.ats_coverage(line, [word])[1]), None) for word in hits}
-    _, problem = _reviewed_pdf(row["draft"])
+    export = _review_export(row)
     return {
         "terms": terms, "before": before if terms else None, "after": after if terms else None,
         "before_count": len(before_hits), "after_count": len(hits), "missing": missing,
-        "evidence": evidence, "pdf_problem": problem,
+        "evidence": evidence, "pdf_problem": export.problem,
+        "pdf_keywords": list(export.keywords), "pdf_text": export.readback,
     }
 
 
 def _version(row):
-    return {**{key: row[key] for key in ("id", "created_at", "approved_at", "master", "jd", "draft")},
-            "source": json.loads(row["source_json"]), **_metrics(row)}
+    snapshot = json.loads(row["source_json"])
+    return {
+        **{key: row[key] for key in ("id", "created_at", "approved_at", "master", "jd", "draft")},
+        "source": _snapshot(snapshot), "legacy_pdf": "pdf_keywords" not in snapshot,
+        "choices": _validate_selection(row["master"], row["draft"]), **_metrics(row),
+    }
 
 
 def _job_state(conn, job_id):
@@ -269,6 +311,7 @@ def _job_state(conn, job_id):
         "posting_changed": latest is not None and posting_changed(snapshot, latest),
         "latest": _version(latest) if latest is not None else None,
         "history": [dict(entry) for entry in history],
+        "has_master": bool(history) or conn.execute("SELECT 1 FROM resume_versions LIMIT 1").fetchone() is not None,
     }
 
 
@@ -293,9 +336,11 @@ def _prepare(payload):
         if payload.base_id != (history[0]["id"] if history else None):
             raise HTTPException(409, "Another version was saved. Reload to review it before saving changes.")
         snapshot = _snapshot(job)
+        snapshot["pdf_keywords"] = pdfmeta.body_keywords(terms, draft)
         if history:
             previous = _get(conn, history[0]["id"])
             if ((master, jd, draft) == (previous["master"], previous["jd"], previous["draft"])
+                    and (not snapshot["pdf_keywords"] or "pdf_keywords" in json.loads(previous["source_json"]))
                     and not posting_changed(snapshot, previous)):
                 return _version(previous)
         version = conn.execute("""
@@ -345,7 +390,7 @@ def download(version: int, kind: str):
     if not row["approved_at"]:
         raise HTTPException(409, "Review and approve this exact version before downloading.")
     if kind == "pdf":
-        content, problem = _reviewed_pdf(row["draft"])
+        content, problem = version_pdf(row)
         if problem:
             raise HTTPException(422, problem)
         mime = "application/pdf"
@@ -383,8 +428,13 @@ def page(job: str | None = None):
         else:
             recent = conn.execute("""SELECT id,job_key,source_json,created_at,approved_at
                                       FROM resume_versions ORDER BY id DESC LIMIT 30""")
-            state = {"recent": [{key: row[key] for key in ("id", "job_key", "created_at", "approved_at")}
-                                | {"source": json.loads(row["source_json"])} for row in recent]}
+            state = {"recent": []}
+            for row in recent:
+                source = json.loads(row["source_json"])
+                state["recent"].append({
+                    **{key: row[key] for key in ("id", "job_key", "created_at", "approved_at")},
+                    "source": {key: source.get(key) for key in ("title", "company")},
+                })
     html = workspace((_UI / "resume_workspace.html").read_text(encoding="utf-8"), "resume")
     if is_hosted():
         html = html.replace("saved privately on this computer", "saved in your private workspace")
