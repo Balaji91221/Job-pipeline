@@ -55,6 +55,12 @@ def install() -> bool:
 
 
 def open_window(url: str) -> None:
+    if os.environ.get("ROLETRAIL_BROWSER_TAB") == "1":
+        try:
+            os.startfile(url)
+        except (OSError, AttributeError):
+            print(f"Open {url} in your browser.")
+        return
     for executable in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
         for variable in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
             base = os.environ.get(variable)

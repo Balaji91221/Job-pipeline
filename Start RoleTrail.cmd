@@ -1,6 +1,8 @@
 @echo off
 setlocal DisableDelayedExpansion
 title RoleTrail
+set "JF_HOSTED=0"
+set "ROLETRAIL_BROWSER_TAB=1"
 pushd "%~dp0" || exit /b 1
 if exist ".venv\Scripts\python.exe" goto launch
 

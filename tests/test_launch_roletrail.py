@@ -107,6 +107,7 @@ def test_ready_app_opens_only_after_listening_and_releases_port(checkout, monkey
 
 
 def test_browser_app_mode_and_default_browser_fallback(checkout, monkeypatch):
+    monkeypatch.delenv("ROLETRAIL_BROWSER_TAB", raising=False)
     for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
         monkeypatch.setenv(key, str(checkout))
     chrome = checkout / "Google" / "Chrome" / "Application" / "chrome.exe"
@@ -121,6 +122,19 @@ def test_browser_app_mode_and_default_browser_fallback(checkout, monkeypatch):
     chrome.unlink()
     desktop.open_window(url)
     assert commands[-1] == url
+
+
+def test_browser_tab_uses_windows_default_browser(monkeypatch, capsys):
+    url = "http://127.0.0.1:8765/"
+    opened = []
+    monkeypatch.setenv("ROLETRAIL_BROWSER_TAB", "1")
+    monkeypatch.setattr(os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", lambda *args: pytest.fail("app window"))
+    desktop.open_window(url)
+    assert opened == [url]
+    monkeypatch.delattr(os, "startfile")
+    desktop.open_window(url)
+    assert url in capsys.readouterr().out
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="runs a Windows batch file")

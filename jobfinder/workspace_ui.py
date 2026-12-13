@@ -32,7 +32,7 @@ def workspace(markup: str, active: str) -> str:
     """Call on a trusted page template before substituting user-supplied data."""
     # Existing screens own their theme initialization. Opt in only pages whose
     # surfaces use the shared palette; legacy light-only screens stay unchanged.
-    if active in {"resume", "autofill"}:
+    if active in {"resume", "autofill", "status"}:
         markup = markup.replace("<head>", "<head>" + THEME_HEAD, 1)
     return (markup.replace("</head>", f"<style>{STYLE}</style></head>", 1)
             .replace("<!-- WORKSPACE -->", navigation(active), 1))

@@ -72,6 +72,14 @@ def client(monkeypatch, tmp_path, master_tex):
             "tmp": tmp_path, "module": web_module}
 
 
+def test_browser_status_page_is_available_without_credentials(client):
+    response = client["http"].get("/status")
+    assert response.status_code == 200
+    assert 'id="site-nav"' in response.text
+    assert "/api/health" in response.text and "/api/status" not in response.text
+    assert 'href="/settings/connections"' in response.text
+
+
 def seed_job(description=STORED_JD, **kw):
     assert len(description) >= 400 or description == "short", \
         "a short description makes the route re-fetch over the network"

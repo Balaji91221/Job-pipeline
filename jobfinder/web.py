@@ -744,7 +744,7 @@ def status_doc():
     path = config.ROOT / "docs" / "status.html"
     if not path.exists():
         raise HTTPException(404, "docs/status.html is not in this checkout")
-    return HTMLResponse(path.read_text(encoding="utf-8"))
+    return HTMLResponse(workspace(path.read_text(encoding="utf-8"), "status"))
 
 
 @app.get("/", response_class=HTMLResponse)
