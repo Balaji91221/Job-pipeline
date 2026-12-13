@@ -63,7 +63,7 @@ Finish a phase, pass its gate, then start the next.
 | --- | --- | --- | --- | --- | --- |
 | 0 | Baseline | T0 | App opens, tests run, import counts match, 0 sends | Claude | **Done** |
 | 1 | Correct alerts | Pilot 1 · T2 | US-only job: 0 alerts, still in All jobs (needs `prepare: true`). India job: exactly 1 alert over repeated scans | Claude | **Done** |
-| 2 | Prove the feeds | Pilot 2 · T1 | 2 complete checks on each of 5 boards. A failed check keeps the old snapshot. One new live role links to the employer | Claude | **Done**. 2.3 is your choice |
+| 2 | Prove the feeds | Pilot 2 · T1 | 2 complete checks on each of 5 boards. A failed check keeps the old snapshot. One new live role links to the employer | Claude | **Done**. All tasks closed |
 | 3 | Prove recovery and Telegram | Pilot 4 · T3 | Restart, 429 and lost reply give 0 duplicates. One real test message arrives | Claude, then **owner** | Claude part done. Waits for 3.3, 3.4 and 3.7 |
 | 4 | One real application | Pilot 3 · T4, T5 | After restart: 1 submission with exact résumé, date, channel, follow-up | **Owner** + Claude | To do |
 | 5 | Run it for 2 weeks | T7 | Daily use. Report: alerts, wrong alerts, missed jobs, applications, replies | **Owner** + Claude | To do |
@@ -86,7 +86,18 @@ Finish a phase, pass its gate, then start the next.
 | 2.1 | Two complete live checks on 5 boards, preview only | **Done** |
 | 2.2 | Failed check keeps the previous snapshot | **Done** |
 | 2.2b | A newly posted live role is saved and its link opens the employer posting | **Done** with a real Paytm role made to look new in an isolated copy |
-| 2.3 | Choose more boards. All 93 checked, shortlist below | Owner picks |
+| 2.3 | Choose more boards. All 93 checked, shortlist below | **Done**: Stripe, Databricks, Smartsheet, Rubrik added at 15 min, preview |
+| 2.4 | Full scan of jobs already open | **Done**: 14,323 jobs, 7 eligible, 142 to check, 0 sent |
+| 2.5 | Job list is slow with real data: 5–8 s | **Done**: about 1.3 s on reload |
+
+**Task 2.5 fix:**
+
+- **Cause:** `catalog.py:123` kept 12,000 results, but there are 14,509 jobs. Every page load recalculated all of them.
+- **Second cause:** `eligibility.py:571` split the same target titles into words again for every job. This also slowed `/api/brief`.
+- **Change:** the limit is 50,000 and title words are remembered. `tests/test_catalog_scale.py` uses 14,500 jobs.
+- **Measured on the running app:** job list 5.2 s to 1.3 s, All jobs 7.6 s to 1.4 s, brief 2.9 s to 1.3 s.
+- **Not fixed by this:** the first load after a restart, 3.7 s for matches and 7.6 s for All jobs.
+- **Rollback:** `git revert <sha>`. No stored data changes.
 
 **Board shortlist (13 Dec 2026, roles that pass title, location and eligibility rules):**
 
@@ -118,6 +129,7 @@ Finish a phase, pass its gate, then start the next.
 
 | ID | Task | Status |
 | --- | --- | --- |
+| 4.0 | Rehearse with a made-up résumé in an isolated copy. Nothing sent to an employer | **Done** |
 | 4.1 | Add résumé text to `private/priority-master.txt` | **Owner** |
 | 4.2 | Set titles, locations and work start date in Search preferences | **Owner** |
 | 4.3 | Review draft, apply by hand, record it, restart, check the record | **Owner** + Claude |
@@ -190,6 +202,10 @@ tools/install-monitor.sh install | status | uninstall
 | 13 Dec 2026 | 3.5 | Found: a service using files in `~/Documents` hangs until macOS access is allowed. Installer now detects this |
 | 13 Dec 2026 | 3.6 | With owner settings present: 52 failures before, 0 after |
 | 13 Dec 2026 | All | Full suite 2,053 pass, 0 fail, 7 skipped. Browser assistant 17 of 17 |
+| 13 Dec 2026 | 4.0 | Preferences, draft, approval, one-page PDF, submission record, restart. 1 submission kept with the same PDF, date, channel and follow-up. Second submission refused. Backup restored it |
+| 13 Dec 2026 | CI | `2b03e11` passed on Linux and Windows |
+| 13 Dec 2026 | 2.3, 2.4 | 9 boards, 2,122 listings, 0 failures. Full scan took 53 s. Amplitude gone (404), Target and Visa rate limited (429) |
+| 13 Dec 2026 | 2.5 | 3 new tests failed before and pass after. Full suite 2,057 pass, 0 fail, 6 skipped |
 
 **Older tests changed on purpose:**
 

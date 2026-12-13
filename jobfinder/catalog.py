@@ -120,7 +120,9 @@ _STATUS_LABELS = {
 }
 _INACTIVE = {"closed", "expired", "archived", "withdrawn"}
 _SAFE_ID = re.compile(r"[a-zA-Z0-9_:-]{1,160}\Z")
-_CACHE_LIMIT = 12_000
+# Keep this above the number of stored jobs. Each request reads every job in
+# order, so a smaller cache evicts each entry just before it is needed again.
+_CACHE_LIMIT = 50_000
 _CACHE_LOCK = Lock()
 _PRESENTATIONS = OrderedDict()
 _PROFILE_MATCHES = OrderedDict()
