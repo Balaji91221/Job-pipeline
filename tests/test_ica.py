@@ -357,7 +357,7 @@ class TestCallIca:
         monkeypatch.setattr(config, "ICA_AUTH_PREFIX", "")
         self.call()
         captured = stub_post["captured"]
-        assert captured["url"].endswith("/claude-sonnet-5/invoke")
+        assert captured["url"].endswith(f"/{config.PROVIDERS['ica']['model']}/invoke")
         assert captured["headers"]["X-API-KEY"] == "test-key"
 
     def test_anthropic_usage_field_names(self, stub_post):

@@ -123,7 +123,9 @@ DEFAULT_MAX_TOKENS = 8192
 #
 # A separate model may classify an ambiguous requirement. Availability,
 # account permissions and billing depend on the chosen provider.
-CLASSIFY_MODEL = env("JF_CLASSIFY_MODEL", "claude-haiku-4-5")
+CLASSIFY_MODEL = env("JF_CLASSIFY_MODEL", (
+    "claude-haiku-5-5" if DEFAULT_PROVIDER == "ica" else "claude-haiku-4-5"
+))
 CLASSIFY_MAX_TOKENS = 16          # one enum token; anything longer is a refusal
 
 # ── Eligibility gate ─────────────────────────────────────────────────────────
@@ -192,7 +194,7 @@ PROVIDERS: dict[str, dict] = {
     # IBM Consulting Advantage gateway. Reaches Claude models through IBM
     # infrastructure rather than api.anthropic.com.
     "ica": {
-        "model": env("ICA_MODEL", "claude-sonnet-5"),
+        "model": env("ICA_MODEL", "claude-sonnet-5-5"),
         "api_key_env": "ICA_API_KEY",
         "key_prefix": "",          # format unknown; do not validate
         "format": "ica",
@@ -228,16 +230,9 @@ ICA_AUTH_PREFIX = env("ICA_AUTH_PREFIX", "Bearer ")
 # Set this instead of the header pair if the probe finds the gateway wants the
 # credential in the request body.
 ICA_AUTH_BODY_FIELD = env("ICA_AUTH_BODY_FIELD", "")
-# ICA proxies Claude models that now run with extended thinking ON by default.
-# For a transformation workload behind output guards, that reasoning is pure
-# cost: measured live on 2026-10-08, claude-sonnet-5 spent an entire 8192-token
-# budget thinking and returned EMPTY content (finish_reason "length"), which
-# surfaced downstream as an unparseable response. Both "reasoning_effort":
-# "minimal" and "thinking": {"type": "disabled"} fixed it in a direct probe
-# (clean output, zero reasoning tokens); the former is kept because it fits the
-# OpenAI-style body this gateway uses. Set to "low"/"medium"/"high" to allow
-# reasoning, or "" to omit the field entirely (back to the gateway default).
-ICA_REASONING_EFFORT = os.environ.get("ICA_REASONING_EFFORT", "minimal").strip()
+# Both tested ICA models accepted the documented request without a reasoning
+# field on 2026-12-12. Keep model-specific extensions opt-in.
+ICA_REASONING_EFFORT = os.environ.get("ICA_REASONING_EFFORT", "").strip()
 ICA_TIMEOUT = 300
 # Listing endpoints are slow on this gateway — /agents and /chat-models/models
 # both exceeded 30s during testing, while /chat-models returned in time.

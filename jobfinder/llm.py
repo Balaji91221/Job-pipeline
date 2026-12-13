@@ -216,13 +216,9 @@ def call_llm(
 ) -> str:
     """Send one request and return the response text.
 
-    `model` overrides the provider's default for this call only. It exists so
-    one job can use a cheaper model than another on the same provider: the
-    eligibility classifier returns a single enum token and runs on
-    `claude-haiku-4-5` (ICA cost tier 0x), while tailoring stays on
-    `claude-sonnet-5` (1.5x) where quality is visible in the output. The
-    override is applied by shallow-copying the provider spec, so none of the
-    three transport functions need to know about it.
+    A model override applies to this request only. The eligibility classifier
+    may use a separate model from tailoring. Both the catalog and pricing are
+    account-specific. Each request gets its own copy of any overridden spec.
     """
     name, spec = resolve_provider(provider)
     ok, message = check_key(name)

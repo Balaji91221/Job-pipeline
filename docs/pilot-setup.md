@@ -66,14 +66,14 @@ except Exception:
 
 **Revoke the test credential shared in chat.** The ZIP contains a local `.env` with empty key fields. For a checkout without one, copy `.env.example` once. Only use an account authorized for personal résumé data and job descriptions. If that is unclear, keep the key empty and use the local Studio workflow. A configured model can receive personal data during tailoring and job text during explicitly enabled classification.
 
-The existing Python integration uses HTTP chat completions. The supplied settings are candidates until confirmed in your account. Put the replacement key after the equals sign in the local file. Save it as `.env`, with no `.txt` suffix. Restart any running processes. Local file entries override corresponding shell variables. Review any conflicting UI-managed account settings.
+IBM Swagger verification on 12 December 2026 returned 27 catalog entries. Both Claude IDs below returned HTTP 200 and OK on separate short prompts. Pricing and personal use permissions remain unverified. Check access again after rotating credentials. Put the replacement key after the equals sign in the local file. Save it as `.env`, with no `.txt` suffix. Restart any running processes. Local file entries override corresponding shell variables. Review any conflicting UI-managed account settings.
 
 ```dotenv
 JF_PROVIDER=ica
 ICA_API_KEY=
 ICA_BASE_URL=https://api.servicesessentials.ibm.com/v1/chat-models
-ICA_MODEL=claude-sonnet-5
-ICA_FALLBACK_MODEL=claude-haiku-4-5
+ICA_MODEL=claude-sonnet-5-5
+ICA_FALLBACK_MODEL=claude-haiku-5-5
 ICA_REASONING_EFFORT=
 ```
 
