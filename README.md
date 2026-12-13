@@ -2,7 +2,7 @@
 
 ## Balaji handoff
 
-Start with the [engineering specification](ENGINEERING.md) and the [organized resource data](resources/README.md). For an offline first run, replay the company and historical opening imports in a separate database. [Browse the 60 workflows](resources/workflows.csv) to find their code and recovery steps. All historical listings need a fresh employer check.
+Check [plan.md](plan.md) for current progress and the next step. Start with the [engineering specification](ENGINEERING.md) and the [organized resource data](resources/README.md). For an offline first run, replay the company and historical opening imports in a separate database. [Browse the 60 workflows](resources/workflows.csv) to find their code and recovery steps. All historical listings need a fresh employer check.
 
 ## Running RoleTrail
 
@@ -51,7 +51,7 @@ Use [the desktop launcher](docs/desktop.md) for the standard setup. The followin
 Run these commands from PowerShell on your personal computer with Git and Python installed. If you already have a checkout, back up your private database and use your updated checkout.
 
 ```powershell
-git clone --branch balaji https://github.com/Rahul21sai/Job-pipeline.git
+git clone --branch balaji https://github.com/Balaji91221/Job-pipeline.git
 cd Job-pipeline
 .\setup.ps1
 .\.venv\Scripts\python.exe jf.py serve
@@ -60,7 +60,7 @@ cd Job-pipeline
 On Linux or macOS, use Python 3.12 or 3.13.
 
 ```sh
-git clone --branch balaji https://github.com/Rahul21sai/Job-pipeline.git
+git clone --branch balaji https://github.com/Balaji91221/Job-pipeline.git
 cd Job-pipeline
 python3 -m venv .venv
 . .venv/bin/activate

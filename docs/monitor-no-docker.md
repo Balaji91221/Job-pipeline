@@ -45,6 +45,30 @@ For approved static pages, install `requirements-crawler.txt` in the same enviro
 
 After confirming coverage and the intended recipient, remove `--preview` on the copied unit’s `ExecStart` line to allow configured Telegram delivery. Run `systemctl --user daemon-reload` and `systemctl --user restart roletrail-monitor.service` after unit edits. Restart alone is sufficient after coverage edits. Review failures with `journalctl --user -u roletrail-monitor.service -n 50`. Stop and disable this installation with `systemctl --user disable --now roletrail-monitor.service`. Run only one active alert sender.
 
+## Keep running on a Mac
+
+Use a checkout outside Documents, Desktop, Downloads and iCloud Drive, for example `~/RoleTrail`. macOS asks before a background service can read those folders, and the service waits silently until someone clicks **Allow**. Create `.venv` in that checkout, then run:
+
+```sh
+tools/install-monitor.sh install      # Preview only. Starts now and at each sign-in.
+tools/install-monitor.sh status
+tools/install-monitor.sh uninstall    # Keeps job history and settings.
+```
+
+The installer confirms a heartbeat. If none arrives in 60 seconds, it removes the service and reports the likely cause. macOS restarts the worker about a minute after a crash. A closed or sleeping Mac checks nothing. After confirming coverage and one test alert, use `install --live` to allow the delivery mode saved in `private/monitor.json`. Run only one active alert sender.
+
+## Back up and restore
+
+Stop the monitor and close the dashboard first. The command refuses to run beside the monitor. It cannot detect an open dashboard.
+
+```sh
+python -m jobfinder.backup create                          # Saves to ~/RoleTrail-backups.
+python -m jobfinder.backup verify BACKUP_FOLDER
+python -m jobfinder.backup restore BACKUP_FOLDER --into NEW_CHECKOUT
+```
+
+Restore never replaces existing data and switches Telegram to preview. Backups hold your databases, résumés, job descriptions, referrals and settings without encryption, so keep them on an encrypted disk. They leave out `.env`, saved account logins and the key for encrypted application answers. Keep those separately.
+
 ## Optional background work
 
 These flags require a continuous run. The CLI rejects both with `--once` or `--preview`. Add only the work you intend to run.

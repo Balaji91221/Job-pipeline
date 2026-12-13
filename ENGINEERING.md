@@ -8,7 +8,7 @@ This document governs implementation and release decisions on this branch. The [
 
 **Reading order** · [Requirements](#1-project-understanding) · [Architecture](#2-system-architecture) · [Pipeline](#3-end-to-end-pipeline) · [Storage](#4-data-model-and-state-transitions) · [Reliability](#5-production-readiness) · [Build and run](#6-implementation-plan) · [Tests](#7-testing-strategy) · [Simplification](#8-architecture-review) · [Release](#9-final-recommendation-and-release-gates)
 
-> **Release status** — The baseline supports a local pilot. Personal alert routing, live provider delivery and recovery still need the gates in §9. A new clone has no live applicant data. Start with the [setup and offline replay](#63-local-setup-and-configuration).
+> **Release status** — The baseline supports a local pilot. Personal alert routing was corrected in `1a641e0`. Live provider delivery and a real application still need the gates in §9. [plan.md](plan.md) records current progress and evidence. A new clone has no live applicant data. Start with the [setup and offline replay](#63-local-setup-and-configuration).
 
 ## 1. Project understanding
 
@@ -162,7 +162,7 @@ flowchart TD
 7. **Resolve before acting.** Preserve source-scoped IDs for each observation. Prefer corroborated native employer ID plus employer identity, then a recognized unique job URL. Normalize tracking noise only. A publisher’s ID cannot become an employer ID. Different verified IDs sharing a URL remain separate. Similar titles and ambiguous aliases require review. Match bookmarks and prior submissions against all corroborated aliases. The catalog projection and the alert receipt use different identity scopes today. Verify cross-source deduplication with the tests in §7 before promising it for new connectors.
 8. **Evaluate deterministically.** Apply the title family, exclusions, seniority distance, mandatory experience, education alternatives, location, restrictions, expiry and evidence rules. Derive experience from the confirmed start date and the evaluation date. Keep the full value for comparisons. Show all reasons. Hard exclusions win over uncertainties. A missing minimum is unknown, with an explicit zero treated separately. A match score sorts candidates and cannot reverse a rejection. Keep the raw record searchable.
 9. **Enrich without guessing.** Compare published lower bounds for annual base in the same currency only. Keep equity, total compensation, different periods and screenshot estimates separate. Require a dated source for startup or Fortune 500 labels on the exact entity. Distinguish employer publication, provider update, first local detection, last observation and last successful scan. Never substitute one for another.
-10. **Route the fast alert from the committed watch record.** This can happen **before** steps 7–9 finish. Current priority scope screens titles or Bengaluru technical roles and orders likely India matches. It does not establish full eligibility. The worker reserves a recent, live, recognized identity, sends the direct link and known dates through the configured private channel and records the receipt. A separate worker can prepare the job. Mark uncertain work authorization clearly. Recommended personal-alert policy appears below.
+10. **Route the fast alert from the committed watch record.** This can happen **before** steps 7–9 finish. Profile scope screens the title, the location and definite eligibility rejections. The broad Bengaluru scope screens title and city only. Neither establishes full eligibility. The worker reserves a recent, live, recognized identity, sends the direct link and known dates through the configured private channel and records the receipt. A separate worker can prepare the job. Mark uncertain work authorization clearly. Recommended personal-alert policy appears below.
 11. **Refresh the workspace.** Jobs shows recommendations and All jobs. Show the employer, title, location, observed age, source, explanation and a single next action. Put provenance and detailed evidence in the drawer. Live monitor shows per-board timing and coverage. Keep saved views and theme in the browser. Recheck profile changes against stored records. Keep bookmarks independent of application status.
 
 | Case | Recommended personal feed and notification decision |
@@ -174,7 +174,7 @@ flowchart TD
 | QA, SDET, test automation, closed or expired | Keep outside active personal recommendations. Preserve evidence for audit. |
 | Newly funded AI company without a posting | Research and optional introduction only. Count zero openings. |
 
-**Gap to close.** The existing priority title filter alone cannot guarantee the above routing. Share the location decision with the personal alert path, re-evaluate already pending items when settings change and keep the explicitly selected broad Bengaluru scope clearly labeled. Preserve fast delivery without waiting for PDF creation or an LLM.
+**Closed in `1a641e0`.** `alert_policy.py` shares the catalog's eligibility rules with the personal alert path at queueing, restart and dispatch. Pending items are re-evaluated when settings change. The explicitly selected broad Bengaluru scope stays separate and labeled. Preserve fast delivery without waiting for PDF creation or an LLM.
 
 ### 3.3 Prepare, approve and apply
 
@@ -306,7 +306,7 @@ python -m jobfinder.monitor resolve-change EVENT_ID dismiss
 
 **Protect the workspace.** Local HTTP has no user login. Bind loopback only. Validate host and origin on writes. Run as an unprivileged owner on an encrypted volume. Scope connected accounts to the minimum needed. Gmail read consent can exceed the selected label. Use a dedicated personal account where appropriate. Treat every link, imported document, job description and email as untrusted data. Validate scheme, destination, role identity, length and file type. Never let imported text change instructions, grant access, run code or trigger outbound messages. Keep real settings, keys, databases, contacts, raw exports, masters, application files and backups out of Git and previews. Confirm deletion and retention rules before storing answers. Never send an applicant’s résumé to an unapproved external model.
 
-**Recommended backup and rollback runbook** (manual until automated).
+**Recommended backup and rollback runbook.** `python -m jobfinder.backup create` automates step 2 for both databases and the private files that Git ignores. `restore BACKUP --into FOLDER` checks the copy, refuses to replace existing data and sets alerts to preview. Both leave out `.env`, saved logins and the answer key. Preserve those separately.
 
 1. Disable sends and schedules, stop the monitor and server and record outstanding reservations privately. Preserve any unresolved external attempt. Record the code revision, time, schema state and backup owner.
 2. Use SQLite’s backup API for both databases on the same paused installation. Preserve private configuration, original source files, required local artifacts, credential store and matching key material separately under encryption. Retain Windows account context or plan to reconnect. In hosted mode also preserve the matching private objects, database snapshot and key.
@@ -373,7 +373,7 @@ CLI equivalents include `python jf.py find --no-classify` for live collection, `
 Use a clean checkout and Python 3.13. These commands install dependencies, verify preview settings and open the local workspace. No provider key is needed. On Windows use the supplied launcher after cloning or use the commands below.
 
 ```sh
-git clone --branch balaji --single-branch https://github.com/Rahul21sai/Job-pipeline.git RoleTrail
+git clone --branch balaji --single-branch https://github.com/Balaji91221/Job-pipeline.git RoleTrail
 cd RoleTrail
 python3.13 -m venv .venv
 . .venv/bin/activate
@@ -383,7 +383,7 @@ python jf.py serve
 ```
 
 ```powershell
-git clone --branch balaji --single-branch https://github.com/Rahul21sai/Job-pipeline.git RoleTrail
+git clone --branch balaji --single-branch https://github.com/Balaji91221/Job-pipeline.git RoleTrail
 Set-Location RoleTrail
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -404,10 +404,12 @@ Open the printed loopback URL, normally `http://127.0.0.1:8765`. Use the same Py
   },
   "scope": "profile",
   "delivery": "preview",
-  "prepare": false,
+  "prepare": true,
   "change_alerts": false
 }
 ```
+
+Keep `prepare` true so that roles held back from alerts are still saved to All jobs. With `false`, the monitor records them only in its own history.
 
 **Offline handoff check.** Run these commands in the activated environment using a new private database. Repeat both imports. The first pass should add 1,298 employers and 29 historical observations on 28 pages with zero skips. The second should add zero. These imports create research records only, away from the normal dashboard database.
 
@@ -431,7 +433,7 @@ python -m jobfinder.monitor run --preview
 | Profile | `private/search-profile.json` via Preferences. Advanced defaults in ignored `jobfinder.yml`. `JF_EXPERIENCE_START` overrides the saved start date. Set optional `JF_ANNUAL_BASE_INR` and `JF_ANNUAL_BASE_USD` only after the applicant chooses floors. Keep pay unknown otherwise. |
 | Coverage | Restart after changes. Direct boards accept 1–1,440 minutes, with at most 120 boards and pages combined. Install `requirements-crawler.txt` only for reviewed static pages in `private/crawl-pages.json`. Leave disabled until the selectors and source permission are verified. |
 | Broad and social | Enable individual schedules in the dashboard. The local server checks due work. For a headless deployment use `python -m jobfinder.collection --worker` in place of the server’s schedule owner. `--due` is a single pass. The monitor’s `--with-collection` flag only checks enabled private sources each minute, respecting their own intervals. Avoid redundant scheduler ownership. |
-| Priority capture | Set `prepare` true after baseline review. Use UTF-8 `private/priority-master.txt` under 45,000 characters, one fact per line, achievement bullets prefixed with a dash and space. Without a master, review the captured job manually. Preview suppresses Telegram but can still save jobs and drafts. |
+| Priority capture | Keep `prepare` true to save matched jobs. Drafts need a master. Use UTF-8 `private/priority-master.txt` under 45,000 characters, one fact per line, achievement bullets prefixed with a dash and space. Without a master, review the captured job manually. Preview suppresses Telegram but can still save jobs and drafts. |
 | Alerts | Configure `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` privately. Confirm the owner’s destination before `python -m jobfinder.monitor test-alert`, which sends one real test. Switch to `delivery: telegram`, restart without `--preview` and verify a real receipt. `auto` can send when credentials exist. Keep change alerts optional. |
 | Mail and external writes | Use the private account setup or ignored `.env` from `.env.example`. Set `JF_SMTP_HOST`, port, TLS, user, password and owner email as required. Keep `JF_APPLICATION_SMTP_ENABLED` and `JF_OUTREACH_SMTP_ENABLED` false until independently approved. Keep Notion and WhatsApp switches off by default. |
 | Model workflow | Optional personal provider credentials or an explicitly permitted ICA configuration, `JF_MASTER_TEX` and the local compiler. Validate provider availability and data-sharing permission separately. Never make public discovery depend on this. |
@@ -468,7 +470,7 @@ On Linux CI install `requirements-crawler.txt` together with `requirements.txt`,
 | End to end | Synthetic board + pasted link + duplicate alert email → verified employer → eligible draft → approval → form preview → simulated confirmation → stage change → export → restart. | One resolved vacancy with lineage, one application, exact PDF digest, correct dates and reminder. No sensitive answers in the export. Test saved views at phone and desktop widths, keyboard navigation and theme changes. |
 | Disaster recovery | Interrupted writer, invalid backup key, corrupt PDF, host reboot, loss of network, missed heartbeat and obsolete hosted scan token. | No silent empty account, stale write or external attempt. Demonstrate a clean restore with sends disabled. Escalate missing evidence. |
 
-**New regression to add first.** Simulate an SDE I title from a priority board that says “Remote, US residents only”. Verify retention in All jobs and zero personal India notifications. Change the location to India under the same ID and check that the new eligibility decision becomes visible without a second application. Test the same policy at initial classification and just before dispatch.
+**Regression added in `tests/test_alert_policy.py`.** Simulate an SDE I title from a priority board that says “Remote, US residents only”. Verify retention in All jobs and zero personal India notifications. Change the location to India under the same ID and check that the new eligibility decision becomes visible without a second application. Test the same policy at initial classification and just before dispatch.
 
 ## 8. Architecture review
 
@@ -570,7 +572,7 @@ Start with the baseline. Keep passing behavior and implement a change only when 
 | --- | --- | --- | --- |
 | T0 · Establish baseline | None | Release engineer runs §6.3 and §7 on a clean clone. Inspect the resource index and replay the two CSV imports in isolation. | Dashboard opens without keys, counts match, no sends, no private files staged. |
 | T1 · Confirm identity and coverage | T0 | Discovery engineer validates board tenant, permissions, canonical ID, pagination and provenance. Use five starter boards and test duplicate sources. | Two successful complete checks on each enabled board or an explicit coverage failure. Conflicting IDs cannot merge. |
-| T2 · Correct alert routing | T1 | Domain engineer shares deterministic work-location checks across personal views and alert dispatch. Add the §7 regression. Keep uncertain and broad scopes explicit. | QA and restricted roles receive zero personal India alerts. Each qualifying recognized identity receives at most one accepted new alert. |
+| T2 · Correct alert routing (done, `1a641e0`) | T1 | Domain engineer shares deterministic work-location checks across personal views and alert dispatch. Add the §7 regression. Keep uncertain and broad scopes explicit. | QA and restricted roles receive zero personal India alerts. Each qualifying recognized identity receives at most one accepted new alert. |
 | T3 · Prove worker recovery | T2 | Operator tests P06, P16 and P21–P26 with fake delivery, then one owner-approved test. Configure backup restore and independent health checks for unattended use. | Restart, outage, missing acknowledgement, 429 and two missed snapshots pass. A stopped host is detected independently. |
 | T4 · Prove preparation | T1, T2 | Application engineer verifies P17 and P27–P30. Run a slow render and a stale version race. | Alert path remains available. Only supported, reviewable files pass. Record draft timing and reasons for holds. |
 | T5 · Close the application loop | T3, T4 | Product engineer runs Level 3, R7–R9, source history, tracking and export. Review both screen sizes and the manager’s stop conditions. | One controlled submission record with its exact file, no duplicated work after restart, accurate follow-up and export. This is the first releasable pilot. |
@@ -582,7 +584,7 @@ Start with the baseline. Keep passing behavior and implement a change only when 
 ### 9.3 Production deployment checklist
 
 - [ ] Pin the reviewed commit and tested dependency set. Reproduce installation, offline checks, lint, Windows and Linux results. Explain each skipped test. Verify no raw applicant data or credentials are tracked.
-- [ ] Confirm one owner, a persistent encrypted disk, correct clock, loopback access, minimal process privileges, correct checkout and no legacy duplicate tasks. Use the provided Windows launcher or the Linux user service in [the host guide](docs/monitor-no-docker.md). Verify restart after logout and reboot.
+- [ ] Confirm one owner, a persistent encrypted disk, correct clock, loopback access, minimal process privileges, correct checkout and no legacy duplicate tasks. Use the provided Windows launcher, the Linux user service or the macOS service in [the host guide](docs/monitor-no-docker.md). Verify restart after logout and reboot.
 - [ ] Restore both databases and matching keys in isolation. Confirm hashes, profile, queued work and a synthetic tracker record. Ensure senders are disabled throughout the drill.
 - [ ] Baseline in preview first. Confirm coverage, stale indicators and permission for the configured intervals. Compare employer and observed dates. Review undated and changed jobs.
 - [ ] Verify the intended alert recipient and one test receipt. Simulate ambiguous delivery, provider downtime and host loss. Check that late or failed boards are visible even while the worker heartbeat is healthy.

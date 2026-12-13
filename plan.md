@@ -63,8 +63,8 @@ Finish a phase, pass its gate, then start the next.
 | --- | --- | --- | --- | --- | --- |
 | 0 | Baseline | T0 | App opens, tests run, import counts match, 0 sends | Claude | **Done** |
 | 1 | Correct alerts | Pilot 1 · T2 | US-only job: 0 alerts, still in All jobs (needs `prepare: true`). India job: exactly 1 alert over repeated scans | Claude | **Done** |
-| 2 | Prove the feeds | Pilot 2 · T1 | 2 complete checks on each of 5 boards. A failed check keeps the old snapshot. One new live role links to the employer | Claude | Almost: 2.2b open |
-| 3 | Prove recovery and Telegram | Pilot 4 · T3 | Restart, 429 and lost reply give 0 duplicates. One real test message arrives | Claude, then **owner** | To do |
+| 2 | Prove the feeds | Pilot 2 · T1 | 2 complete checks on each of 5 boards. A failed check keeps the old snapshot. One new live role links to the employer | Claude | **Done**. 2.3 is your choice |
+| 3 | Prove recovery and Telegram | Pilot 4 · T3 | Restart, 429 and lost reply give 0 duplicates. One real test message arrives | Claude, then **owner** | Claude part done. Waits for 3.3, 3.4 and 3.7 |
 | 4 | One real application | Pilot 3 · T4, T5 | After restart: 1 submission with exact résumé, date, channel, follow-up | **Owner** + Claude | To do |
 | 5 | Run it for 2 weeks | T7 | Daily use. Report: alerts, wrong alerts, missed jobs, applications, replies | **Owner** + Claude | To do |
 | 6 | Grow, one item at a time | T6 | Each addition has its own test, account and off switch | Decide after 5 | Frozen |
@@ -85,18 +85,34 @@ Finish a phase, pass its gate, then start the next.
 | --- | --- | --- |
 | 2.1 | Two complete live checks on 5 boards, preview only | **Done** |
 | 2.2 | Failed check keeps the previous snapshot | **Done** |
-| 2.2b | A newly posted live role is saved and its link opens the employer posting | Waiting. No new matching role appeared yet |
-| 2.3 | Choose more boards from the 93 registered. 5 boards gave 5 title matches, too few for daily use | Owner picks |
+| 2.2b | A newly posted live role is saved and its link opens the employer posting | **Done** with a real Paytm role made to look new in an isolated copy |
+| 2.3 | Choose more boards. All 93 checked, shortlist below | Owner picks |
+
+**Board shortlist (13 Dec 2026, roles that pass title, location and eligibility rules):**
+
+| Board | Roles now | Board | Roles now |
+| --- | --- | --- | --- |
+| `greenhouse:stripe` | 5 | `greenhouse:gitlab` | 1 |
+| `greenhouse:databricks` | 3 | `greenhouse:twilio` | 1 |
+| `greenhouse:smartsheet` | 3 | `greenhouse:coinbase` | 1 |
+| `greenhouse:rubrik` | 2 | `greenhouse:turing` | 1 |
+| `ashby:snowflake` | 1 | HackerRank, G2, Paytm (already on) | 1 each |
+
+- 11,770 jobs on 92 boards, 785 title matches, **21** pass. `greenhouse:amplitude` did not answer.
+- Groww and Observe.AI are on now and have 0 matching roles.
+- This counts open jobs today, not new jobs per day.
 
 ### Phase 3 tasks
 
 | ID | Task | Status |
 | --- | --- | --- |
-| 3.1 | Simulate restart, 429 and lost Telegram reply | To do |
-| 3.2 | Back up and restore both databases into a separate folder | To do |
+| 3.1 | Simulate restart, 429 and lost Telegram reply | **Done** `tests/test_monitor_recovery.py` |
+| 3.2 | Back up and restore both databases into a separate folder | **Done** `jobfinder/backup.py` |
 | 3.3 | Create a private bot, add token and chat ID to `.env` | **Owner** |
 | 3.4 | Send one approved test alert | **Owner** approves |
-| 3.5 | Run the monitor at login on this Mac (repo covers Windows and Linux only) | To do |
+| 3.5 | Run the monitor at login on a Mac | Installer **done** and tested, not left installed. Owner picks the machine |
+| 3.6 | Tests must not read the owner's private settings | **Done** `tests/conftest.py` |
+| 3.7 | A second device warns when this Mac stops checking | Open. `monitor health` works only on the same machine |
 
 ### Phase 4 tasks
 
@@ -133,7 +149,7 @@ Finish a phase, pass its gate, then start the next.
 | Alert for Hyderabad, Pune, Noida and other Indian cities? | No. The default search is Bengaluru + remote India. Add cities in Search preferences |
 | Which employers after the first five? | Keep the five |
 | Minimum salary? | Not set |
-| Which machine stays awake for the monitor? | Not chosen. A sleeping laptop misses jobs |
+| Which machine stays awake for the monitor? | Not chosen. A sleeping laptop misses jobs. On a Mac, keep the checkout outside `~/Documents` |
 
 ## 7. Working rules
 
@@ -152,6 +168,8 @@ export CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 node --test tools/apply-assist/tests/*.mjs
 .venv/bin/python -m jobfinder.monitor run --once --preview
 .venv/bin/python jf.py serve      # http://127.0.0.1:8765
+.venv/bin/python -m jobfinder.backup create      # stop the monitor and dashboard first
+tools/install-monitor.sh install | status | uninstall
 ```
 
 ## 9. Evidence log
@@ -164,10 +182,20 @@ node --test tools/apply-assist/tests/*.mjs
 | 13 Dec 2026 | 1.3 | Live listings: 5 title matches, 3 in Bengaluru allowed, 2 in the US blocked |
 | 13 Dec 2026 | 2.1 | 4 complete checks on each of 5 boards, 284 listings each time, 0 sent |
 | 13 Dec 2026 | 2.2 | Network cut: 5 checks failed, 284 listings kept, 0 marked missing. Next run recovered |
+| 13 Dec 2026 | CI | `1a641e0` passed on Linux and Windows |
+| 13 Dec 2026 | 2.2b | Real process, isolated copy: 1 alert queued, 1 job saved, link opens, 0 duplicates on the second run |
+| 13 Dec 2026 | 3.1 | Real worker killed and restarted around a send. 5 tests pass. Breaking the code on purpose makes them fail |
+| 13 Dec 2026 | 3.2 | Restored into a fresh clone with equal rows. Damaged copy and overwrite both refused |
+| 13 Dec 2026 | 3.5 | Real launchd: healthy in 2 s, restarted 58 s after a kill, removed cleanly |
+| 13 Dec 2026 | 3.5 | Found: a service using files in `~/Documents` hangs until macOS access is allowed. Installer now detects this |
+| 13 Dec 2026 | 3.6 | With owner settings present: 52 failures before, 0 after |
+| 13 Dec 2026 | All | Full suite 2,053 pass, 0 fail, 7 skipped. Browser assistant 17 of 17 |
 
-**Two older tests were changed on purpose:**
+**Older tests changed on purpose:**
 
 - `test_priority_prepare.py`: expected alerts for US jobs. The applicant in that test now accepts US work.
+- `test_launch_roletrail.py`: used a setting macOS does not have. It now connects to the port, which proves the same thing.
+- `conftest.py`: the suite no longer reads the owner's `.env`, `jobfinder.yml` or saved preferences.
 - `test_monitor_guardrails.py`: expected an alert for a job with no location. It now waits for review.
 
 **Known limit:** the last check before sending has no job description, only title and location. A rule found only in the description is applied at each poll (1–3 minutes).
