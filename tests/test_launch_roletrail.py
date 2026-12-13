@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 import subprocess
@@ -61,13 +62,69 @@ def test_external_bind_and_wrong_interpreter_are_rejected(checkout, monkeypatch)
 
 
 def test_busy_port_never_opens_existing_service(checkout, monkeypatch):
-    monkeypatch.setattr(desktop, "open_window", lambda _: pytest.fail("unexpected window"))
-    monkeypatch.setattr(desktop, "serve", lambda *_: pytest.fail("unexpected server"))
+    opened = []
+    served = []
+    monkeypatch.setattr(desktop, "open_window", opened.append)
+    monkeypatch.setattr(desktop, "dependencies_ready", lambda: True)
     with socket.socket() as other:
         other.bind(("127.0.0.1", 0))
         other.listen()
         monkeypatch.setattr(desktop, "PORT", other.getsockname()[1])
+        monkeypatch.setattr(desktop, "serve", lambda sock: served.append(sock.getsockname()))
+        assert desktop.main([]) == 0
+        assert len(served) == 1 and served[0][0] == "127.0.0.1"
+        assert served[0][1] != other.getsockname()[1]
+        other.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            other.accept()
+    assert not opened
+
+
+def test_repeated_launch_does_not_duplicate_service(checkout, monkeypatch):
+    monkeypatch.setattr(desktop, "PORT", 0)
+    monkeypatch.setattr(desktop, "dependencies_ready", lambda: True)
+    starts = []
+
+    def serve(listener):
+        starts.append(listener.getsockname())
         assert desktop.main([]) == 1
+
+    monkeypatch.setattr(desktop, "serve", serve)
+    assert desktop.main([]) == desktop.main([]) == 0
+    assert len(starts) == 2
+
+
+def test_reserved_windows_ports_fall_back_to_os_allocation(monkeypatch):
+    calls = []
+    closed = []
+
+    class Listener:
+        def setsockopt(self, *args):
+            pass
+
+        def bind(self, addr):
+            calls.append(addr)
+            if addr[1]:
+                raise PermissionError(errno.EACCES, "Reserved")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(socket, "socket", lambda *a: Listener())
+    sock = desktop.reserve_listener()
+    assert calls == [("127.0.0.1", p) for p in (8765, 8766, 0)]
+    assert len(closed) == 2
+    sock.close()
+
+
+def test_local_servers_denied_show_error_without_opening(checkout, monkeypatch, capsys):
+    def refused():
+        raise PermissionError(errno.EACCES, "Local server denied")
+
+    monkeypatch.setattr(desktop, "reserve_listener", refused)
+    monkeypatch.setattr(desktop, "serve", lambda *_: pytest.fail("unexpected server"))
+    assert desktop.main([]) == 1
+    assert "Local server denied" in capsys.readouterr().out
 
 
 def test_ready_app_opens_only_after_listening_and_releases_port(checkout, monkeypatch):

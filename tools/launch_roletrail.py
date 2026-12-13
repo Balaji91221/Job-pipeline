@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# The portable repair launcher runs inside the existing project's venv.
+PORTABLE = __name__ == "__main__" and sys.argv[1:] == ["--installed"]
+ROOT = Path.cwd().resolve() if PORTABLE else Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
 PYTHON = VENV / "Scripts" / "python.exe"
 HOST = "127.0.0.1"
@@ -92,12 +97,33 @@ def serve(listener: socket.socket) -> None:
             if self.started and not self.should_exit:
                 url = f"http://{host}:{port}/"
                 print(f"RoleTrail is running at {url}")
+                print(f"Check workspace status at {url}status")
                 print("Keep this window open. Press Ctrl+C here to stop RoleTrail.")
                 open_window(url)
 
     config = uvicorn.Config(app, host=host, port=port, workers=1, proxy_headers=False,
                             log_level="warning", access_log=False)
     DesktopServer(config).run(sockets=[listener])
+
+
+def reserve_listener() -> socket.socket:
+    """Bind once and pass the same socket to Uvicorn, including on fallback."""
+    for port in dict.fromkeys((PORT, 8766, 0)):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind((HOST, port))
+        except OSError as exc:
+            listener.close()
+            busy = (exc.errno in {errno.EADDRINUSE, errno.EACCES}
+                    or getattr(exc, "winerror", None) in {10048, 10013})
+            if not port or not busy:
+                raise
+            print(f"Port {port} is unavailable. Trying a different local port.")
+            continue
+        return listener
+    raise OSError("Could not reserve a local port.")
 
 
 def main(args: list[str]) -> int:
@@ -109,27 +135,43 @@ def main(args: list[str]) -> int:
     if args or Path(sys.prefix).resolve() != VENV.resolve() or sys.prefix == sys.base_prefix:
         print("Open Start RoleTrail.cmd in your project folder.")
         return 1
-    # Keep this exact socket through server startup. A second launch must never
-    # open a browser on a port that may belong to a different service.
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    if PORTABLE and not all((ROOT / name).is_file() for name in
+                            ("jf.py", "tools/launch_roletrail.py", "jobfinder/web.py", "requirements.txt")):
+        print("Select the installed RoleTrail folder containing jf.py and Start RoleTrail.cmd.")
+        return 1
+    # A separate OS-backed lock prevents two copies of this launcher running
+    # collectors against the same project. It releases even on process exit.
+    lock_path = ROOT / "data" / "desktop-lock.db"
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock = sqlite3.connect(lock_path, timeout=0)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"Cannot open the launcher lock in {lock_path.parent}: {exc}")
+        return 1
+    with closing(lock):
         try:
-            listener.bind((HOST, PORT))
-        except OSError:
-            print(f"Cannot reserve {HOST}:{PORT}. Another copy or service may be running.")
-            print("No window opened. Check the original console before trying again.")
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as exc:
+            print(f"Another RoleTrail window may already be running for this project ({exc}).")
+            print("Check the original terminal for its address. No new server started.")
             return 1
-        if not dependencies_ready() and not install():
+        try:
+            listener = reserve_listener()
+        except OSError as exc:
+            print(f"Windows could not reserve a local address on {HOST}: {exc}")
+            print("No window opened. Check whether local web servers are permitted on this device.")
             return 1
-        sys.path.insert(0, str(ROOT))
-        serve(listener)
+        with listener:
+            if not dependencies_ready() and not install():
+                return 1
+            sys.path.insert(0, str(ROOT))
+            serve(listener)
     return 0
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1:]))
+        sys.exit(main([] if PORTABLE else sys.argv[1:]))
     except KeyboardInterrupt:
         print("RoleTrail stopped.")
     except (OSError, EOFError, subprocess.CalledProcessError, ImportError):

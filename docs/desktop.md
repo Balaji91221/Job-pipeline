@@ -1,6 +1,6 @@
 # RoleTrail on Windows
 
-Use **Start RoleTrail.cmd** in the project folder to open the full local application. The launcher starts the same FastAPI server, SQLite database and interface as the command line. The Windows launcher opens the default browser and prints the local address. No Docker service is needed. Open [Workspace status](http://127.0.0.1:8765/status) to verify the local server and SQLite database.
+Use **Start RoleTrail.cmd** in the project folder to open the full local application. The launcher starts the same FastAPI server, SQLite database and interface as the command line. The Windows launcher opens the default browser and prints the local address. No Docker service is needed. Open the workspace status address printed by the terminal to verify the local server and SQLite database.
 
 ## First launch
 
@@ -13,7 +13,8 @@ After updating an existing checkout, stop the running app and double-click **Sta
 
 ## Troubleshooting
 
-- **Port in use.** A second launch stops without opening the service already using port 8765. Verify the original terminal or close the conflicting process you control. For a different local port, run `.\.venv\Scripts\python.exe jf.py serve --port 8766` from the project directory and open its printed URL.
+- **Port in use.** If a RoleTrail terminal is still active, use the URL it printed. Otherwise the launcher tries 8765, then 8766, then a port allocated by the operating system. It opens the browser only after its own server starts. Keep the new port in any copied URLs, including monitor links that show the default port. Browser preferences are separate by port. The project database remains the same.
+- **Existing installation.** After the one-time setup use the launcher in the installed folder. If you have the portable port fix, extract it together and run **Open RoleTrail.cmd**. It uses the existing environment and database. Its duplicate-start check applies to this updated launcher. It cannot identify an older server that was started without the lock.
 - **Existing environment fails.** If you moved the project, stop the server, rename the old `.venv` and start again. Do not move or remove your database, private files or configuration. For a manual installation, see the [setup instructions](../README.md#start-on-windows).
 - **Offline installation.** Stage a complete wheel folder on a connected computer running the matching Windows architecture and Python version. In the project folder, run `py -3.13 -m pip download --only-binary=:all: -r requirements.txt -d C:\RoleTrailWheels`. Transfer the wheels to the offline computer. In PowerShell, run `py -3.13 -m venv .venv`, then `.\.venv\Scripts\python.exe -m pip install --no-index --find-links C:\RoleTrailWheels -r requirements.txt`. Open the launcher. If it requests another install, decline and check the installed versions.
 - **Optional integrations.** Open **Account setup** in the workspace sidebar to configure an account. Review the [account setup guide](connector-setup.md) for provider requirements, the [inbox guide](inbox.md) for collecting leads, and the [owner connections guide](connections.md) for delivery and sync.
