@@ -34,6 +34,7 @@ _WORKER = {
 _ALERTS = {
     "ready": "Pending", "undated": "Pending · Undated", "sent": "Sent to Telegram",
     "uncertain": "Check Telegram", "duplicate": "Duplicate", "held": "Held",
+    "screened": "No alert · Check eligibility",
 }
 
 

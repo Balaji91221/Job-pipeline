@@ -13,9 +13,10 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from . import (config, connector_vault, market, monitor_changes as changes, monitor_delivery, monitor_state as state,
+from . import (alert_policy, config, connector_vault, market, monitor_changes as changes, monitor_delivery, monitor_state as state,
                priority_prepare, provider_setup_service, watch)
 from .monitor_state import status_report
+from .profile import load_profile
 
 DEFAULT_BOARDS = {"greenhouse:hackerrank": 1, "greenhouse:observeai": 1,
                   "greenhouse:groww": 3, "ashby:g2": 1, "lever:paytm": 3}
@@ -165,13 +166,17 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
     def snapshot(db, board, rows, now, baseline, match):
         changes.observe(db, board, rows, now, baseline, match, raw, notify)
 
+    # The city-wide scope is a labelled title filter with no eligibility claim.
+    screen = (None if scope == "bengaluru_tech" else
+              alert_policy.for_snapshot(source.board, source.company, raw, load_profile()))
+
     with closing(state.connect()) as db:
         try:
             watch._scan(db, source.board, source.company, int(clock()), source.seconds,
                         read, False, True, None, {}, include_delayed=True,
                         observe_only=True, cooldown_key=source.platform, observation_clock=clock,
                         target=changes.bengaluru_tech if scope == "bengaluru_tech" else None,
-                        on_snapshot=snapshot)
+                        on_snapshot=snapshot, screen=screen)
         except watch.WatchError:
             now = int(clock())
             state.record_failure(db, source, now, limited)

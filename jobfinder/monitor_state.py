@@ -6,8 +6,10 @@ import json
 import sqlite3
 import time
 
-from . import config, monitor_changes as changes, monitor_delivery, priority_prepare, watch
+from . import (alert_policy, config, monitor_changes as changes, monitor_delivery, priority_prepare,
+               watch)
 from .discover.base import employer_identity, canonical_job_url
+from .profile import load_profile
 
 
 @contextmanager
@@ -61,16 +63,23 @@ def start(db, settings, now):
         # before the first send and leave unrelated standalone watch boards alone.
         pending = db.execute("SELECT * FROM priority_posts WHERE state IN ('ready','undated')").fetchall()
         if pending:
-            enabled = {source.board for source in settings.sources}
+            enabled = {source.board: source.company for source in settings.sources}
+            broad = settings.scope == "bengaluru_tech"
+            profile = None if broad else load_profile()
             preferences, _ = watch.search_settings(watch.search_preferences_path())
             for post in pending:
                 if post["board"] not in enabled:
                     continue
                 match = (changes.bengaluru_tech(post["title"], post["location"])
-                         if settings.scope == "bengaluru_tech" else watch._target(post["title"], preferences))
+                         if broad else watch._target(post["title"], preferences))
                 if not match:
                     db.execute("UPDATE priority_posts SET state='non_target' WHERE board=? AND ident=?",
                                (post["board"], post["ident"]))
+                elif not broad and not alert_policy.allows(
+                        alert_policy.from_row(post, enabled[post["board"]]), profile):
+                    # An older release may have queued this row unchecked. The next
+                    # poll restores it if the full description settles the location.
+                    _screen_out(db, post)
         if not settings.change_alerts or settings.delivery != "telegram":
             db.execute("UPDATE monitor_events SET status='superseded' WHERE status='pending'")
         db.execute("INSERT OR REPLACE INTO monitor_options VALUES(1,?,?,?,?)",
@@ -118,6 +127,17 @@ def _identity(row):
     return canonical_job_url(row["url"]) or row["board"] + "/" + ident
 
 
+def _screen_out(db, row):
+    db.execute("UPDATE priority_posts SET state='screened' WHERE board=? AND ident=?",
+               (row["board"], row["ident"]))
+
+
+def _dispatch_profile(db):
+    """Preferences can change after a posting was queued. Read them at send time."""
+    options = db.execute("SELECT scope FROM monitor_options WHERE id=1").fetchone()
+    return None if options and options["scope"] == "bengaluru_tech" else load_profile()
+
+
 def reserve(db, now):
     """Reserve at most one send, committing before any provider I/O."""
     with db:
@@ -134,7 +154,11 @@ def reserve(db, now):
               AND (p.published IS NULL OR p.published BETWEEN ? AND ?)
               AND b.last_ok>=?-max(600,2*s.seconds)
             ORDER BY p.first_seen,p.board,p.ident""", (now, now-watch.DAY, now, now-watch.DAY, now, now)).fetchall()
+        profile = _dispatch_profile(db) if rows else None
         for row in watch.priority_order(rows, True):
+            if profile and not alert_policy.still_allowed(row, row["company"], profile):
+                _screen_out(db, row)
+                continue
             key = _identity(row)
             existing = db.execute("SELECT * FROM monitor_receipts WHERE identity=?", (key,)).fetchone()
             if existing:
@@ -296,7 +320,7 @@ def status_report():
             p.title,p.location,p.url,p.first_seen,p.published,p.state,p.live,r.accepted_at
             FROM priority_posts p JOIN monitor_sources s ON s.board=p.board AND s.enabled=1
             LEFT JOIN monitor_receipts r ON r.board=p.board AND r.ident=p.ident
-            WHERE p.state IN ('ready','undated','sent','uncertain','duplicate')
+            WHERE p.state IN ('ready','undated','sent','uncertain','duplicate','screened')
             ORDER BY p.first_seen DESC,p.board,p.ident LIMIT 30""")]
         if "changes" in report:
             for item in report["recent"]:

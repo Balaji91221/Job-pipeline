@@ -73,8 +73,8 @@ def capture(db, board, company, raw, now, include_undated, limit, prefer_india):
         SELECT p.*, c.digest FROM priority_posts p LEFT JOIN priority_captures c
           ON p.board=c.board AND p.ident=c.ident
         WHERE p.board=? AND p.live=1 AND p.first_seen>=?
-          AND ((p.state IN ('ready','sent','uncertain','duplicate') AND p.published BETWEEN ? AND ?)
-               OR (? AND p.published IS NULL AND p.state IN ('undated','sent','uncertain','duplicate')))
+          AND ((p.state IN ('ready','screened','sent','uncertain','duplicate') AND p.published BETWEEN ? AND ?)
+               OR (? AND p.published IS NULL AND p.state IN ('undated','screened','sent','uncertain','duplicate')))
         ORDER BY p.first_seen,p.ident
     """, (board, now - 86400, now - 86400, now, include_undated)).fetchall()
     if not rows:
