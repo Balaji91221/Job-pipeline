@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlencode
 
@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import autofill, catalog, leads, outreach, resume_workspace, store, tracker, workbench
 from .connector_setup import _origin
+from .hosted_access import is_hosted
 
 router = APIRouter(prefix="/api/agent")
 Command = Literal["start", "save", "resume", "next", "collection", "configure", "collect", "sources",
@@ -176,26 +177,48 @@ def _add_run(conn, job, runs, command):
     conn.execute("INSERT INTO workflow_runs VALUES (?,?,?,?)", (canonical, oldest, now, command))
 
 
+def _recent_packet(packet, latest, now):
+    """A historical preparation alone does not establish a current handoff."""
+    if not packet or not latest or not latest["approved_at"] or is_hosted():
+        return False
+    try:
+        prepared = datetime.fromisoformat(packet["prepared_at"])
+        approved = datetime.fromisoformat(latest["approved_at"])
+        return approved <= prepared <= now < prepared + timedelta(milliseconds=autofill.PACKET_TTL_MS)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _vacancy(conn, job, grouped_runs, bookmarks):
     versions = resume_workspace._history(conn, job)
     latest = versions[0] if versions else None
     approval = next((row["id"] for row in versions if row["approved_at"]), None)
     record = _tracking(conn, job)
-    packet = autofill.prepared_receipt(conn, job["catalog_id"])
+    now = datetime.now(timezone.utc)
     applied = bool(record and (record["applied_at"] or record["outcome"] != "prepared"))
+    changed = False
+    if latest and not applied:
+        source = conn.execute("SELECT source_json FROM resume_versions WHERE id=?", (latest["id"],)).fetchone()
+        changed = resume_workspace.posting_changed(job, source)
+        if changed:
+            approval = None
+    packet = autofill.prepared_receipt(conn, job["catalog_id"])
+    recent = not changed and _recent_packet(packet, latest, now)
     runs = grouped_runs.get(job["catalog_id"], [])
     run = ({**{key: runs[0][key] for key in ("updated_at", "last_command")},
             "started_at": min(row["started_at"] for row in runs)} if runs else None)
     return {
         "job_id": job["catalog_id"], "title": job["title"], "company": job["company"],
-        "status": catalog._status(job, datetime.now(timezone.utc).timestamp()),
+        "status": catalog._status(job, now.timestamp()),
         "saved": not bookmarks.isdisjoint(job["alias_ids"]),
         "resume_versions": len(versions), "latest_resume_version": latest["id"] if latest else None,
         "approved_resume_version": approval, "applied": applied,
+        "posting_changed": changed,
         "tracker_stage": record["outcome"] if record else None,
         "tracker_id": record["id"] if record else None,
         "follow_up_at": record["follow_up"] if record else None, "run": run,
         "packet_prepared_at": packet["prepared_at"] if packet else None,
+        "packet_recent": recent and bool(autofill.job_destination(job, now)[0]),
     }
 
 
@@ -238,12 +261,15 @@ def _next(vacancy, recent, queues):
         return _action("start", "Start working on this job", "Save this vacancy and start a workflow.", "")
     if vacancy["latest_resume_version"] is None:
         return _job_action("draft_resume", vacancy)
+    if vacancy["posting_changed"]:
+        return {**_job_action("prepare", vacancy), "label": "Update résumé draft",
+                "detail": "The employer posting changed. Check the current description and prepare a new draft."}
     if vacancy["approved_resume_version"] != vacancy["latest_resume_version"]:
         return {**_job_action("prepare", vacancy), "label": "Review résumé draft",
                 "detail": "Review the latest résumé version in the workspace."}
-    if vacancy["packet_prepared_at"]:
-        return {**_job_action("log", vacancy), "label": "Review and submit on the employer site",
-                "detail": "An autofill packet was prepared. Review and submit on the employer site, then record the submission."}
+    if vacancy["packet_recent"]:
+        return {**_job_action("log", vacancy), "label": "Record a submitted application",
+                "detail": "Finish the application on the employer site first. Use the tracker only after you submit."}
     return _job_action("autofill", vacancy)
 
 
@@ -277,7 +303,10 @@ def _result(command, vacancy, next_step, queues, confirmed):
     elif command == "configure":
         step = _action(command, "Configure collection", "Open the collection settings.", "/collection")
     elif command == "collect":
-        step = _action(command, "Run a board scan", "Open Workbench to start a board scan.", "/workbench#findBtn")
+        if is_hosted():
+            step = _action(command, "Run a board scan", "Open Schedules to check employers now.", "/collection")
+        else:
+            step = _action(command, "Run a board scan", "Open Workbench to start a board scan.", "/workbench#findBtn")
     elif vacancy:
         step = _job_action(command, vacancy)
     else:

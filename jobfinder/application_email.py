@@ -122,6 +122,9 @@ def _packet(conn, vacancy, settings):
     if not history or not history[0]["approved_at"]:
         raise HTTPException(409, "Approve the latest résumé version for this vacancy in the résumé studio first.")
     version = resume_workspace._get(conn, history[0]["id"])
+    if resume_workspace.posting_changed(vacancy, version):
+        raise HTTPException(409, "The employer posting changed. Check the current description in Résumé Studio, "
+                                 "then prepare and approve a new version before sending.")
     pdf, problem = resume_workspace._reviewed_pdf(version["draft"])
     if problem:
         raise HTTPException(409, problem)
@@ -136,7 +139,10 @@ def _packet(conn, vacancy, settings):
               "subject": subject, "body": f"Dear {company} hiring team,\n\nI am applying for the {title} position. My résumé is attached.\n\nThank you,\n{name}",
               "posting": vacancy["url"], "instruction": instruction, "version": version["id"],
               "filename": f"resume-{version['id']}.pdf", "sha": hashlib.sha256(pdf).hexdigest()}
-    packet["preview_id"] = hashlib.sha256(json.dumps(packet, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    # Bind the confirmation to current terms without sending the full posting to the client.
+    evidence = resume_workspace._posting_evidence(vacancy)
+    confirmation = json.dumps([packet, evidence, vacancy.get("req_id")], sort_keys=True, ensure_ascii=False)
+    packet["preview_id"] = hashlib.sha256(confirmation.encode()).hexdigest()
     return packet, pdf
 
 
@@ -201,7 +207,8 @@ def _tracker_for_delivery(conn, vacancy):
 
 def _record_acceptance(conn, row, wording):
     application = tracker.row(conn, row["app"])
-    if application["applied_at"] or application["outcome"] != "prepared":
+    if (application["applied_at"] or application["outcome"] != "prepared"
+            or tracker._other_submission(conn, row["app"])):
         # Other clients can update legacy ledgers outside tracker.record_sent.
         # Never replace an existing application date, channel, stage or PDF.
         conn.execute("UPDATE application_email_receipts SET state='accepted_review' WHERE app=?", (row["app"],))

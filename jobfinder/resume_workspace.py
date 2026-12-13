@@ -102,6 +102,24 @@ def _source_jd(source):
     return "\n\n".join(dict.fromkeys(text.strip() for text in sections if text.strip()))
 
 
+def _posting_evidence(snapshot):
+    """Compare captured terms separately from the applicant's manually edited JD.
+
+    Observation timestamps and verified URL aliases can change on a routine scan.
+    A material change to the role or its requirements needs a fresh review.
+    """
+    fields = ("company", "title", "location")
+    return tuple(" ".join(str(snapshot.get(key) or "").split()) for key in fields) + (
+        " ".join(_source_jd(_snapshot(snapshot)).split()),
+        bool(snapshot.get("description_is_summary")),
+    )
+
+
+def posting_changed(row, version):
+    """Check the current catalog row against a full saved résumé version."""
+    return _posting_evidence(row) != _posting_evidence(json.loads(version["source_json"]))
+
+
 def _history(conn, job):
     keys = set(job.get("alias_ids") or ()) | {job["catalog_id"]}
     # Identity resolution can make an older job key an alias after the first draft.
@@ -244,9 +262,12 @@ def _version(row):
 def _job_state(conn, job_id):
     job = catalog._lookup(conn, job_id)
     history = _history(conn, job)
+    snapshot = _snapshot(job)
+    latest = _get(conn, history[0]["id"]) if history else None
     return {
-        "job": _snapshot(job), "default_jd": _source_jd(_snapshot(job)),
-        "latest": _version(_get(conn, history[0]["id"])) if history else None,
+        "job": snapshot, "default_jd": _source_jd(snapshot),
+        "posting_changed": latest is not None and posting_changed(snapshot, latest),
+        "latest": _version(latest) if latest is not None else None,
         "history": [dict(entry) for entry in history],
     }
 
@@ -271,14 +292,16 @@ def _prepare(payload):
             return _version(_get(conn, prior["id"]))
         if payload.base_id != (history[0]["id"] if history else None):
             raise HTTPException(409, "Another version was saved. Reload to review it before saving changes.")
+        snapshot = _snapshot(job)
         if history:
             previous = _get(conn, history[0]["id"])
-            if (master, jd, draft) == (previous["master"], previous["jd"], previous["draft"]):
+            if ((master, jd, draft) == (previous["master"], previous["jd"], previous["draft"])
+                    and not posting_changed(snapshot, previous)):
                 return _version(previous)
         version = conn.execute("""
             INSERT INTO resume_versions(job_key,parent_id,request_hash,source_json,master,jd,draft,
                                         terms_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)
-        """, (job["catalog_id"], payload.base_id, digest, json.dumps(_snapshot(job)), master, jd,
+        """, (job["catalog_id"], payload.base_id, digest, json.dumps(snapshot), master, jd,
               draft, json.dumps(terms), datetime.now(timezone.utc).isoformat())).lastrowid
         return _version(_get(conn, version))
 
@@ -300,6 +323,8 @@ def _approve(version, reviewed):
         latest = _history(conn, job)[0]["id"]
         if latest != version:
             raise HTTPException(409, "A newer draft is available. Review that version before approving.")
+        if posting_changed(job, row):
+            raise HTTPException(409, "The posting changed. Review the current details and save a new version before approval.")
         if not row["approved_at"]:
             conn.execute("UPDATE resume_versions SET approved_at=? WHERE id=?",
                          (datetime.now(timezone.utc).isoformat(), version))

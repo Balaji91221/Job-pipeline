@@ -3,6 +3,8 @@
 import io
 import json
 import re
+import shutil
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -80,6 +82,76 @@ def test_imported_to_approved_pdf_and_private_revision(studio):
     assert "Fictional Pearl" in client.get("/resume").text
 
 
+def _studio_state(client, job):
+    markup = client.get("/resume", params={"job": job}).text
+    return json.loads(re.search(r'<script id="initial" type="application/json">(.*?)</script>', markup).group(1))
+
+
+def _changed_posting(client, job):
+    saved = prepare(client, job, jd="Manually verified Python requirements").json()
+    approve(client, saved["id"]).raise_for_status()
+    assert not _studio_state(client, job)["posting_changed"]
+    with store.session() as conn:
+        conn.execute("""UPDATE private_opening_evidence SET evidence =
+                     json_set(evidence, '$.requirements', 'Updated Python and SQL requirements')""")
+    return _studio_state(client, job)
+
+
+def test_approval_rechecks_posting_after_tab_opened(studio):
+    client, job = studio
+    version = prepare(client, job).json()["id"]
+    with store.session() as conn:
+        conn.execute("""UPDATE private_opening_evidence SET evidence =
+                     json_set(evidence, '$.requirements', 'Minimum 8 years of experience')""")
+    assert approve(client, version).status_code == 409
+    assert not client.get(f"{BASE}/{version}").json()["approved_at"]
+
+
+def test_material_change_keeps_manual_description_until_new_draft(studio):
+    client, job = studio
+    data = _changed_posting(client, job)
+    assert data["posting_changed"]
+    assert data["latest"]["jd"] == "Manually verified Python requirements"
+    assert data["default_jd"] == "Updated Python and SQL requirements"
+    result = prepare(client, job, base_id=data["latest"]["id"], jd=data["default_jd"]).json()
+    assert not result["approved_at"]
+    assert not _studio_state(client, job)["posting_changed"]
+    assert client.get(f"{BASE}/{data['latest']['id']}").json()["jd"] == data["latest"]["jd"]
+
+
+def test_studio_switch_preserves_both_unsaved_texts(studio):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node unavailable")
+    data = _changed_posting(*studio)
+    script = (resume_workspace._UI / "resume_workspace.js").read_text(encoding="utf-8")
+    harness = """
+const assert = require('node:assert/strict');
+const {data, script} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const element = () => ({append(){}, replaceChildren(){}, focus(){}, addEventListener(k, f){this[k] = f;}});
+const fields = {};
+const get = id => fields[id] ??= element();
+get('initial').textContent = JSON.stringify(data);
+require('node:vm').runInNewContext(script, {document: {getElementById:get, createElement:element}});
+assert.equal(get('posting-change').hidden, false);
+assert.equal(get('downloads').hidden, true);
+assert.equal(get('approve').disabled, true);
+assert.equal(get('jd').value, data.latest.jd);
+get('jd').value = 'custom edits';
+get('swap-jd').click();
+assert.equal(get('jd').value, data.default_jd);
+get('jd').value = 'updated edits';
+get('swap-jd').click();
+assert.equal(get('jd').value, 'custom edits');
+get('swap-jd').click();
+assert.equal(get('jd').value, 'updated edits');
+assert.equal(get('master').value, data.latest.master);
+assert.equal(get('draft').value, data.latest.draft);
+"""
+    subprocess.run([node, "-e", harness], input=json.dumps({"data": data, "script": script}),
+                   text=True, check=True, timeout=15)
+
+
 def test_draft_rejects_new_claims_and_reassigned_employers(studio):
     client, job = studio
     injected = MASTER + "\n- Achieved a 90% savings in SQL."
@@ -93,6 +165,25 @@ def test_draft_rejects_new_claims_and_reassigned_employers(studio):
     assert prepare(client, job, master="X"*45_001).status_code == 422
     assert prepare(client, job, jd=" ").status_code == 422
     assert prepare(client, "not-a-captured-vacancy").status_code == 404
+
+
+def test_agentic_ai_evidence_survives_a_python_job_description(studio):
+    client, job = studio
+    master = ("Morgan Example\n- Built Python services.\n"
+              "- Developed MCP tool calling and agentic AI evals.\n- Organized meetups.")
+    jd = "Build agents in Python with LLM, MCP, vector search, tool calling, OpenAI, agentic AI and evals."
+    version = prepare(client, job, master=master, jd=jd).json()
+    assert version["draft"] == master.removesuffix("\n- Organized meetups.")
+    assert set(version["terms"]) == {
+        "Python", "LLM", "MCP", "Vector search", "Tool calling", "OpenAI", "Agentic AI", "Evals",
+    }
+    assert set(version["missing"]) == {"LLM", "Vector search", "OpenAI"}
+    assert version["evidence"]["MCP"] == 3
+
+
+def test_no_supported_keyword_keeps_all_master_bullets(studio):
+    client, job = studio
+    assert prepare(client, job, jd="MCP and OpenAI").json()["draft"] == MASTER
 
 
 def test_approval_and_cross_origin_guards(studio):
@@ -179,7 +270,8 @@ def test_concurrent_edits_have_one_winner(studio):
     assert len(state["history"]) == 2
 
 
-def test_resume_when_import_becomes_alias(studio):
+@pytest.mark.parametrize("employer_jd", [JD, "", "8 years of experience in SQL required"])
+def test_resume_when_import_becomes_alias(studio, employer_jd):
     from jobfinder.discover.base import JobPosting
 
     client, _ = studio
@@ -196,7 +288,7 @@ def test_resume_when_import_becomes_alias(studio):
     version = prepare(client, alias).json()
     assert version["source"]["url"] == yc
     direct = JobPosting("ashby:fixture", "Fixture", "Software Engineer", "Bengaluru", ats,
-                        board_posting_id=employer_id)
+                        board_posting_id=employer_id, description=employer_jd)
     with store.session() as conn:
         store.upsert_job(conn, direct)
     assert direct.fingerprint != alias
@@ -204,6 +296,12 @@ def test_resume_when_import_becomes_alias(studio):
         page = client.get("/resume", params={"job": key})
         data = json.loads(re.search(r'<script id="initial" type="application/json">(.*?)</script>', page.text).group(1))
         assert data["latest"]["id"] == version["id"]
+    if employer_jd != JD:
+        assert data["posting_changed"]
+        assert approve(client, version["id"]).status_code == 409
+        assert not client.get(f"{BASE}/{version['id']}").json()["approved_at"]
+        return
+    assert not data["posting_changed"]
     approve(client, version["id"]).raise_for_status()
     assert prepare(client, direct.fingerprint, base_id=version["id"], draft=MASTER).json()["approved_at"] is None
     historical = client.get(f"{BASE}/{version['id']}").json()

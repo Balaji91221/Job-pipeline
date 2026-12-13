@@ -9,7 +9,7 @@
   jf digest [--send]               the daily brief, optionally to Telegram
   jf referrals <job-id>            named humans tied to that requisition
   jf tailor --jd jds/x.txt ...     tailor + compile + inject metadata
-  jf apply <job-id>                tailor a stored job and mark it applied
+  jf apply <job-id>                prepare a résumé, optionally log an actual submission
   jf respond <app-id> <kind>       record knockout | human | silence
   jf batch --jobs jobs.json        many companies in one run
   jf pipeline [--by-channel]       what was sent where, and what came back
@@ -23,7 +23,7 @@ import argparse
 import json
 import sys
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -218,8 +218,10 @@ def cmd_doctor(args) -> int:
         print(f"    ..    pinging {config.DEFAULT_PROVIDER} "
               f"(one tiny live call)...")
         try:
-            llm.call_llm("Reply with the single word OK.", "Say OK.",
-                         max_tokens=16, retries=1)
+            answer = llm.call_llm("Reply with the single word OK.", "Say OK.",
+                                  max_tokens=16, retries=1)
+            if answer.strip().rstrip(".!").casefold() != "ok":
+                raise llm.LLMError("The provider did not return the expected confirmation.")
             print("    ok    credential works")
         except llm.GatewayThrottled:
             print("    WAIT  gateway throttling. No credential rejection reported.")
@@ -355,6 +357,10 @@ def _persist(result, job_id=None, outcome="prepared", channel=None) -> int:
     """
     stamp = store.now() if outcome == "applied" else None
     with store.session() as conn:
+        if job_id is not None:
+            conn.execute("BEGIN IMMEDIATE")
+            _check_apply(conn, job_id)
+            store.set_job_status(conn, job_id, outcome)
         return store.record_application(
             conn, job_id=job_id, company=result.company, role=result.role,
             pdf_path=result.pdf_path, tex_path=result.tex_path,
@@ -824,9 +830,6 @@ DAILY_STATE = "daily_state.json"
 # Before any brief has been delivered, everything currently eligible is news.
 EPOCH = "1970-01-01T00:00:00+00:00"
 
-# needs_eyeball is a prompt to spend two minutes reading, not a queue to work
-# through, so the read is capped well below anything format_digest would print.
-EYEBALL_LIMIT = 300
 
 
 def _daily_dir() -> Path:
@@ -864,19 +867,13 @@ def _read_cursor() -> str:
     try:
         raw = (_daily_dir() / DAILY_STATE).read_text(encoding="utf-8")
         stamp = str(json.loads(raw).get("last_delivered") or "").strip()
-        return stamp or EPOCH
+        return stamp if datetime.fromisoformat(stamp).tzinfo else EPOCH
     except (OSError, ValueError, AttributeError, TypeError):
         return EPOCH
 
 
 def _write_cursor(stamp: str) -> bool:
-    """Advance the watermark. Only ever called after a brief was *delivered*.
-
-    Tying it to delivery rather than to the run is the whole point: if the push
-    failed, those requisitions are still unseen and must appear in the next
-    brief. A cursor advanced on every run would silently eat the one alert that
-    mattered on the morning the network was down.
-    """
+    """Keep the legacy status file for operators. SQLite owns delivery receipts."""
     try:
         path = _daily_dir() / DAILY_STATE
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -885,103 +882,122 @@ def _write_cursor(stamp: str) -> bool:
         return True
     except OSError as exc:
         print(f"  warning: could not record the last-run timestamp ({exc}).")
-        print("  the next brief will repeat today's rows rather than lose them.")
         return False
 
 
+def _daily_pending(conn):
+    """Freeze the legacy cutoff once. Match later deliveries by job and assessment."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS telegram_daily_start(
+        slot INTEGER PRIMARY KEY CHECK(slot=1), floor TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS telegram_daily_items(
+        job_id INTEGER PRIMARY KEY, bucket TEXT NOT NULL, assessed_at TEXT NOT NULL)""")
+    start = conn.execute("SELECT floor FROM telegram_daily_start WHERE slot=1").fetchone()
+    floor = start[0] if start else _read_cursor()
+    preferences, _ = search_settings(search_preferences_path())
+    groups = {"eligible": [], "needs_eyeball": []}
+    rows = conn.execute(f"""
+        SELECT j.id,j.title,j.company,j.location,j.url,j.source,j.fit_score,
+               j.eligibility,j.eligibility_reasons,j.assessed_at
+        FROM jobs j
+        WHERE j.eligibility IN ('eligible','needs_eyeball') AND j.assessed_at > ?
+          AND {store.active_job_sql('j')} AND {store.verified_eligibility_sql('j')}
+          AND NOT EXISTS (SELECT 1 FROM telegram_daily_items sent
+              WHERE sent.job_id=j.id AND sent.bucket=j.eligibility
+                AND sent.assessed_at=j.assessed_at)
+        ORDER BY j.assessed_at DESC,j.fit_score DESC,j.id""", (floor,))
+    for row in rows:
+        if eligibility.matches_target_title(row["title"], preferences):
+            groups[row["eligibility"]].append(row)
+    return floor, groups["eligible"], groups["needs_eyeball"]
+
+
+def _daily_delivery(send, when, coverage):
+    with store.session() as conn:
+        floor, eligible, eyeball = _daily_pending(conn)
+    text, shown = notify.digest_page(eligible, eyeball, when=when, coverage=coverage)
+    print(f"\n{text}\n")
+    if not send:
+        status = "skipped"
+        print("  (not sent — add --send)")
+    elif not notify.configured(config):
+        status = "unconfigured"
+        print("  NOT SENT: Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env. "
+              "Message @BotFather to create a bot.")
+    elif not notify.send(text, config):
+        status = "failed"
+        print("  SEND FAILED — no receipt recorded. The next run will retry these jobs.")
+    else:
+        # Capture the exact assessment printed, even if the next sweep has
+        # reclassified that job while Telegram was accepting this message.
+        try:
+            with store.session() as conn:
+                conn.execute("INSERT OR IGNORE INTO telegram_daily_start VALUES (1,?)", (floor,))
+                conn.executemany("""INSERT INTO telegram_daily_items VALUES (?,?,?)
+                    ON CONFLICT(job_id) DO UPDATE SET
+                    bucket=excluded.bucket,assessed_at=excluded.assessed_at""",
+                    ((r["id"], r["eligibility"], r["assessed_at"]) for r in shown))
+        except Exception:
+            print("  Telegram accepted the brief but the local receipt failed. "
+                  "Check your chat before retrying.")
+            status = "receipt_failed"
+        else:
+            status = "ok"
+            _write_cursor(store.now())
+            pending = len(eligible) + len(eyeball) - len(shown)
+            print(f"  sent · {len(shown)} shown · {pending} pending for a later brief")
+    return status, len(eligible), len(eyeball)
+
+
 def cmd_daily(args) -> int:
-    """Scan, gate, persist, then push the brief.
+    """Send one bounded brief and signal partial or failed scans to the scheduler."""
+    from contextlib import nullcontext
+    from jobfinder import connections, workbench
 
-    Exit codes are the scheduler's only input, so there are exactly two:
-    0 means the morning completed, 1 means something in it did not. A send
-    failure is a 1 — the brief did not arrive — but the printed and logged lines
-    keep scan and send outcomes separate, because the scan's verdicts are
-    already persisted by then and there is nothing to re-run.
-
-    Nothing here raises. A dead source, an absent API key, a failed send: each
-    is a line in data/daily.log and an exit code, not a traceback in Task
-    Scheduler's history where no one will ever read it.
-    """
     when = date.today().isoformat()
-    print(f"\n> daily brief — {when}")
-    exit_code = 0
-    scan = "ok"
-    fetched = new_count = 0
-
+    print(f"\n> RoleTrail daily brief — {when}")
     try:
         profile = load_profile(args.resume, args.author)
         sweep = _sweep(profile, classify=not args.no_classify,
                        fetch_jds=not args.no_fetch_jds)
-        fetched, new_count = len(sweep.postings), sweep.new_count
-    except KeyboardInterrupt:
-        raise
-    except Exception as exc:          # noqa: BLE001 - see the docstring
-        scan = f"failed:{type(exc).__name__}"
+        scan, healthy, failures = workbench.source_coverage(sweep)
+    except Exception as exc:
         print(f"\n  SCAN FAILED: {type(exc).__name__}: {exc}")
-        print("  continuing to the brief anyway — yesterday's verdicts are "
-              "still stored,\n  and a requisition found yesterday is still open "
-              "this morning.")
-        exit_code = 1
-
-    # ── the brief ───────────────────────────────────────────────────────────
-    # Only what became eligible since the last delivered brief. A digest that
-    # re-lists the same rows every morning trains the reader to ignore it, and
-    # then it fails on the day that matters.
-    since = _read_cursor()
-    try:
-        with store.session() as conn:
-            eligible = [dict(row) for row in store.newly_eligible(conn, since)]
-            eyeball = _bucket_rows(conn, "needs_eyeball", EYEBALL_LIMIT)
-        # Read *after* the rows, so nothing assessed by this run's own gate is
-        # excluded from this morning's brief and then never shown again.
-        cursor = store.now()
-        eyeball = [row for row in eyeball
-                   if str(row.get("assessed_at") or "") > since]
-        text = notify.format_digest(eligible, eyeball, when=when)
-    except Exception as exc:          # noqa: BLE001 - no brief, nothing to send
-        print(f"\n  BRIEF FAILED: {type(exc).__name__}: {exc}")
-        print(f"  the scan itself reported '{scan}'; read it with "
-              f"`python jf.py eligible`.\n")
-        _daily_log(f"scan={scan} brief=failed:{type(exc).__name__} "
-                   f"send=skipped exit=1")
+        print("  Delivery held. Check saved jobs with python jf.py eligible.")
+        _daily_log(f"scan=failed:{type(exc).__name__} send=held exit=1")
         return 1
 
-    print()
-    print(text)
-    print()
+    if scan == "failed":
+        if failures:
+            print(f"  SCAN FAILED: {failures} source checks failed. Delivery held.")
+        else:
+            print("  No sources checked. Cannot determine whether the boards were quiet.")
+            print("  0 new matches, 0 need a look · delivery held")
+        code = int(bool(failures) or args.send)
+        _daily_log(f"scan={scan} successful={healthy} failures={failures} send=held exit={code}")
+        return code
 
-    # ── delivery ────────────────────────────────────────────────────────────
-    if not args.send:
-        send = "skipped"
-        print("  (not sent — add --send)")
-    elif not notify.configured(config):
-        send = "unconfigured"
-        exit_code = 1
-        print("  NOT SENT: TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are not set "
-              "in .env.\n"
-              "  Message @BotFather to create a bot, then read the chat id from\n"
-              "  https://api.telegram.org/bot<token>/getUpdates")
-    elif notify.send(text, config):
-        send = "ok"
-        print("  sent")
-        _write_cursor(cursor)
-    else:
-        send = "failed"
-        exit_code = 1
-        print("  SEND FAILED — nothing was lost. Every verdict above is already "
-              "in the\n  database, and these rows stay unseen until a brief "
-              "actually arrives, so\n  the next run lists them again rather "
-              "than skipping them.")
+    coverage = ""
+    if scan == "partial":
+        coverage = f"Partial coverage. {healthy} source checks succeeded and {failures} failed."
+    try:
+        # Keep the database writable while Telegram is pending, but prevent
+        # simultaneous daily senders from selecting the same assessments.
+        lock = connections._run_lock(config.DB_PATH, "telegram-daily") if args.send else nullcontext()
+        with lock:
+            send, eligible, eyeball = _daily_delivery(args.send, when, coverage)
+    except Exception as exc:
+        print(f"\n  BRIEF FAILED: {type(exc).__name__}. Check the daily log and any active run.")
+        _daily_log(f"scan={scan} brief=failed:{type(exc).__name__} send=skipped exit=1")
+        return 1
 
-    # Same words as the digest and the web page. The log line below keeps the
-    # short bucket names on purpose - it is parsed, not read.
+    code = int(scan != "ok" or send not in ("ok", "skipped"))
+    fetched, new_count = len(sweep.postings), sweep.new_count
     print(f"\n  scan {scan} · {fetched} fetched, {new_count} new · "
-          f"{len(eligible)} new matches, {len(eyeball)} need a look · "
-          f"send {send}\n")
+          f"{eligible} new matches, {eyeball} need a look · send {send}\n")
     _daily_log(f"scan={scan} fetched={fetched} new={new_count} "
-               f"eligible={len(eligible)} eyeball={len(eyeball)} "
-               f"send={send} since={since} exit={exit_code}")
-    return exit_code
+               f"successful={healthy} failures={failures} eligible={eligible} "
+               f"eyeball={eyeball} send={send} exit={code}")
+    return code
 
 
 def cmd_referrals(args) -> int:
@@ -1030,15 +1046,33 @@ def cmd_respond(args) -> int:
 
 
 # ── apply ────────────────────────────────────────────────────────────────────
+def _check_apply(conn, job_id):
+    from jobfinder.advisor_review import require_current_job
+
+    job = store.get_job(conn, job_id)
+    if job is None:
+        raise ValueError(f"No job with id {job_id}. Run `jf find` first.")
+    require_current_job(job, job_id)
+    if job["status"] == "applied" or conn.execute(
+        "SELECT 1 FROM applications WHERE job_id=? AND (applied_at IS NOT NULL OR outcome!='prepared')",
+        (job_id,)
+    ).fetchone():
+        raise ValueError("A submission is already recorded for this job. Open the tracker.")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='application_email_receipts'").fetchone():
+        if conn.execute("""SELECT 1 FROM application_email_receipts r
+                        JOIN applications a ON r.app=a.id
+                        WHERE a.job_id=? AND r.state IN ('reserved','uncertain')""", (job_id,)).fetchone():
+            raise ValueError("Check the outstanding email receipt before preparing this job.")
+    return job
+
+
 def cmd_apply(args) -> int:
     profile = load_profile(args.resume, args.author)
-    with store.session() as conn:
-        job = store.get_job(conn, args.job_id)
-    if job is None:
-        print(f"\n  No job with id {args.job_id}. Run `jf find` first.\n")
-        return 1
-    if job["source_expires_at"] is not None and job["source_expires_at"] <= datetime.now(timezone.utc).timestamp():
-        print(f"\n  Job {args.job_id} has expired.\n")
+    try:
+        with store.session() as conn:
+            job = _check_apply(conn, args.job_id)
+    except ValueError as exc:
+        print(f"  {exc}")
         return 1
 
     jd = "" if job["description_is_summary"] else job["description"] or ""
@@ -1071,13 +1105,13 @@ def cmd_apply(args) -> int:
         print(f"\n  COMPILE FAILED: {exc}\n")
         return 3
 
-    _persist(result, job_id=args.job_id,
-             outcome="applied" if args.mark_applied else "prepared",
-             channel=args.channel)
-    with store.session() as conn:
-        store.set_job_status(conn, args.job_id,
-                             "applied" if args.mark_applied else "prepared")
-
+    try:
+        _persist(result, job_id=args.job_id,
+                 outcome="applied" if args.mark_applied else "prepared",
+                 channel=args.channel)
+    except ValueError as exc:
+        print(f"  No record written. {exc}")
+        return 1
     _card(profile, result)
     if job["url"]:
         print(f"  Apply at: {job['url']}\n")
@@ -1421,9 +1455,8 @@ def build_parser() -> argparse.ArgumentParser:
         "daily", help="scan, gate, persist and push the brief — unattended")
     add_common(daily)
     daily.add_argument("--send", action="store_true",
-                       help="push the brief to Telegram. Without it, print "
-                            "only — and the newly-eligible watermark is left "
-                            "alone, so a dry run cannot eat tomorrow's alert.")
+                       help="push one brief to Telegram. Unshown jobs remain pending. "
+                            "Without this flag, only print the preview.")
     daily.add_argument("--no-classify", action="store_true",
                        help="skip the LLM band classifier")
     daily.add_argument("--no-fetch-jds", action="store_true",

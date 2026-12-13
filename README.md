@@ -1,5 +1,7 @@
 # RoleTrail
 
+[Audited pilot setup for Windows, priority alerts, IBM ICA and Vercel](docs/pilot-setup.md)
+
 [![Tests](https://github.com/Rahul21sai/Job-pipeline/actions/workflows/tests.yml/badge.svg)](https://github.com/Rahul21sai/Job-pipeline/actions/workflows/tests.yml)
 
 A private dashboard for finding software engineering and AI jobs, deciding which ones deserve time and tracking what happens after applying. It separates employer openings from research leads and flags unknown experience, location and pay. QA, SDET and testing roles are excluded from recommendations.

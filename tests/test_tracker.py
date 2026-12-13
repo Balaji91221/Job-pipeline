@@ -62,6 +62,31 @@ def test_external_add_is_a_draft_then_sent_retries_are_not_double_counted(env):
         assert any(e["event"] == "Submission recorded" for e in t.history(c, ident))
 
 
+def test_newer_tailoring_cannot_double_count_a_submitted_job(env):
+    from jobfinder.discover.base import JobPosting
+
+    with t.session(write=True) as conn:
+        first, second = [
+            store.upsert_job(conn, JobPosting(
+                source="greenhouse:acme", company="ACME", title="Backend Engineer",
+                url=f"https://boards.greenhouse.io/acme/jobs/{number}", board_posting_id=number,
+            ))[0] for number in ("101", "102")
+        ]
+        submitted = t.add_discovered(conn, first)
+        distinct = t.add_discovered(conn, second)
+    submit(env, submitted, receipt="original").raise_for_status()
+    with t.session(write=True) as conn:
+        newer = store.record_application(conn, job_id=first, company="ACME", role="Backend Engineer")
+        assert t.add_discovered(conn, first) == submitted
+    response = submit(env, newer, receipt="duplicate")
+    assert response.status_code == 400 and "already" in response.json()["detail"]
+    submit(env, distinct).raise_for_status()
+    with t.session() as conn:
+        assert t.dashboard(conn)["counts"]["sent"] == 2
+        assert t.row(conn, submitted)["receipt"] == "original"
+        assert t.row(conn, newer)["outcome"] == "prepared"
+
+
 def test_generated_pdf_snapshot_survives_overwrite_and_delete(env, tmp_path):
     path = tmp_path / "master.pdf"
     payload = b"%PDF-1.4\nold version"

@@ -415,7 +415,7 @@ def _is_candidate_term(tok: str) -> bool:
     return tok[0].isupper()
 
 
-def extract_terms(text: str) -> dict[str, str]:
+def extract_terms(text: str, *, named_technologies: set[str] | None = None) -> dict[str, str]:
     """Candidate technology and proper-noun tokens.
 
     Maps lowercase form -> first-seen original, because comparison wants the
@@ -424,7 +424,7 @@ def extract_terms(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for m in TERM_RE.finditer(text):
         tok = m.group().strip("._-")
-        if _is_candidate_term(tok):
+        if _is_candidate_term(tok) or (named_technologies and tok.lower() in named_technologies):
             out.setdefault(tok.lower(), tok)
     return out
 
@@ -438,6 +438,19 @@ def _number_covered(candidate: str, known: set[str]) -> bool:
     if bare and (bare in known or any(k.rstrip("+%xkmbn") == bare for k in known)):
         return True
     return False
+
+
+def _without_target_label(text: str, company: str, role: str) -> str:
+    """Exclude only an explicit application label, never its words elsewhere."""
+    title = re.escape(" ".join((role or "").split()))
+    employer = re.escape(" ".join((company or "").split()))
+    if not title:
+        return text
+    destination = rf"(?: (?:at|for|with) {employer})?" if employer else ""
+    label = rf"(?:target role:|applying for|candidate for|seeking) {title}{destination}"
+    if employer:
+        label += rf"|{title} candidate for {employer}"
+    return re.sub(rf"^(?:{label})(?=$|[.,;:])", "", text, count=1, flags=re.I | re.M)
 
 
 def check_fabrication(
@@ -458,25 +471,23 @@ def check_fabrication(
     the JD actually named it. Technology-shaped tokens (TensorFlow, C++, AWS)
     and known technology names (Kubernetes, Terraform) are always flagged.
     """
-    master_text = latex.tex_to_text(master_tex)
-    tailored_text = latex.tex_to_text(tailored_tex)
-
-    allowed_terms = set(allowlist or set())
-    # The target company and role legitimately appear in a tailored summary.
-    for phrase in (company, role):
-        for m in TERM_RE.finditer(phrase or ""):
-            allowed_terms.add(m.group().strip("._-").lower())
-
-    master_map = extract_terms(master_text)
-    master_terms = set(master_map) | allowed_terms
-    master_numbers = extract_numbers(master_text)
+    master_text = _without_target_label(latex.tex_to_text(master_tex), company, role)
+    tailored_text = _without_target_label(latex.tex_to_text(tailored_tex), company, role)
 
     jd_terms: set[str] = set()
-    for keyword in jd_keywords or []:
+    # An employer or role label describes what the job requires.
+    for keyword in (company or "", role or "", *(jd_keywords or [])):
         for m in TERM_RE.finditer(keyword):
             jd_terms.add(m.group().strip("._-").lower())
 
-    tailored_map = extract_terms(tailored_text)
+    # Check lowercase technology names when the opening calls them out. Unrelated
+    # prose like "a solid implementation" or "in the spring" stays ordinary text.
+    named = {term for term in jd_terms if is_known_technology(term)}
+    allowed_terms = set(allowlist or set())
+    master_map = extract_terms(master_text, named_technologies=named)
+    master_terms = set(master_map) | allowed_terms
+    master_numbers = extract_numbers(master_text)
+    tailored_map = extract_terms(tailored_text, named_technologies=named)
     # Compound coverage is checked against the expanded vocabulary, but the
     # reported set stays exact so a flagged term reads as the model wrote it.
     claimed = expand_terms(master_terms)

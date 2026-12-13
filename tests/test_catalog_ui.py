@@ -33,9 +33,11 @@ HARNESS = """
   const settled = () => select('#cards').getAttribute('aria-busy') === 'false';
   const summary = () => select('#result-summary').textContent.trim();
   async function until(description, assertion) {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    // The browser advances virtual time while the loopback server uses wall time.
+    // Keep the five-second deadline, yielding more often for I/O and layout.
+    for (let attempt = 0; attempt < 1000; attempt++) {
       if (assertion()) return;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 5));
     }
     throw new Error(description + ' (' + location.search + ', ' + summary() + ')');
   }

@@ -9,6 +9,7 @@ opaquely.
 import json
 
 import pytest
+import requests
 
 from jobfinder import config, llm
 
@@ -101,6 +102,7 @@ class TestRequestBodies:
     def test_openai_style(self):
         body = self.body("openai")
         assert body["model"] == "claude-sonnet-5"
+        assert body["stream"] is False
         assert body["messages"][0] == {"role": "system", "content": "SYS"}
         assert body["messages"][1] == {"role": "user", "content": "USER"}
 
@@ -127,7 +129,8 @@ class TestRequestBodies:
     # the whole token budget and return empty content. ica_body injects a
     # reasoning control from config.ICA_REASONING_EFFORT so that cannot happen
     # silently. See the config comment and TestResponseExtraction below.
-    def test_openai_body_carries_the_configured_reasoning_effort(self):
+    def test_openai_body_carries_the_configured_reasoning_effort(self, monkeypatch):
+        monkeypatch.setattr(config, "ICA_REASONING_EFFORT", "minimal")
         assert self.body("openai")["reasoning_effort"] == "minimal"
 
     def test_anthropic_body_disables_thinking_at_minimal(self):
@@ -212,11 +215,11 @@ class TestResponseExtraction:
         with pytest.raises(llm.LLMError):
             llm.extract_ica_text({"response": "   "})
 
-    def test_unknown_shape_reports_the_payload(self):
+    def test_unknown_shape_redacts_both_payload_keys_and_values(self):
         with pytest.raises(llm.LLMError) as excinfo:
-            llm.extract_ica_text({"unexpected": {"nested": "value"}})
+            llm.extract_ica_text({"private-key": {"nested": "private-value"}})
         message = str(excinfo.value)
-        assert "unexpected" in message
+        assert "private" not in message
         assert "ICA_TEXT_PATHS" in message, "should say how to fix it"
 
     # ── the thinking-exhausted shape ─────────────────────────────────────────
@@ -398,3 +401,70 @@ class TestCallIca:
         stub_post["state"]["payload"] = "just the text"
         text, _ = self.call()
         assert text == "just the text"
+
+
+def _response(body, media="application/json", status=200):
+    reply = requests.Response()
+    reply.status_code = status
+    reply.headers["Content-Type"] = media
+    reply._content = body.encode()
+    return reply
+
+
+@pytest.mark.parametrize("body,media", [
+    ("<html>private sign-in</html>", "text/html; charset=UTF-8"),
+    (" <!DOCTYPE HTML>private page", "text/plain"),
+    ("<form action='private'>", ""),
+    ('{"choices": "private"', "application/json"),
+    ("private sign-in", "text/html"),
+    ("   ", "text/plain"),
+])
+def test_ping_rejects_unreadable_gateway_success(monkeypatch, body, media):
+    monkeypatch.setenv("ICA_API_KEY", "fixture-only")
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: _response(body, media))
+    with pytest.raises(llm.LLMError) as caught:
+        llm.call_llm("ping", "OK", provider="ica", retries=1)
+    assert "private" not in str(caught.value)
+
+
+@pytest.mark.parametrize("payload", [
+    {"object": "list", "data": [{"id": "model-a"}, {"id": "model-b", "object": "model"}]},
+    [{"name": "model-a"}, {"id": "model-b"}],
+])
+def test_list_accepts_openai_and_flat_model_arrays(monkeypatch, payload):
+    monkeypatch.setenv("ICA_API_KEY", "fixture-only")
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: _response(json.dumps(payload)))
+    assert llm.list_ica_models() == (payload if isinstance(payload, list) else payload["data"])
+
+
+@pytest.mark.parametrize("body,status", [
+    ('{"detail":"private"}', 403),
+    ('{"detail":"private"}', 502),
+    ('{"error":"private"}', 200),
+    ('{"data":[]}', 200),
+    ('[]', 200),
+    ('{"data":[{"id":"model-a"}, {"name":" "}]}', 200),
+    ('{"data":["private"]}', 200),
+    ('{"data":[{"id":42}]}', 200),
+    ('{"private"', 200),
+    ('<html>private sign-in</html>', 200),
+])
+def test_list_fails_closed_without_exposing_provider_responses(monkeypatch, body, status):
+    monkeypatch.setenv("ICA_API_KEY", "fixture-only")
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: _response(body, status=status))
+    with pytest.raises(llm.LLMError) as caught:
+        llm.list_ica_models()
+    assert "private" not in str(caught.value)
+    assert "fixture-only" not in str(caught.value)
+
+
+def test_list_request_errors_omit_transport_details(monkeypatch):
+    def fail(*args, **kwargs):
+        raise requests.Timeout("private transport data")
+
+    monkeypatch.setenv("ICA_API_KEY", "fixture-only")
+    monkeypatch.setattr(requests, "get", fail)
+    with pytest.raises(llm.LLMError, match="connection") as caught:
+        llm.list_ica_models()
+    assert "private" not in str(caught.value)
+    assert caught.value.__suppress_context__

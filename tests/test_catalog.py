@@ -201,3 +201,19 @@ Help deliver agentic products.
     assert saved["saved"] and saved["match_reasons"] == detail["match_reasons"]
     expired = client.get("/api/catalog/jobs/jobsinblr:43").json()["job"]
     assert expired["status"] == "expired" and expired["match_reasons"] == ["Expired"]
+
+
+def test_for_you_omits_submitted_even_when_newer_draft_exists(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "catalog.db")
+    role = JobPosting("greenhouse:fixture", "Example", "Software Engineer I", "Bengaluru",
+                      "https://boards.greenhouse.io/fixture/jobs/21", "0-2 years of experience in Python")
+    with store.session() as conn:
+        job_id, _ = store.upsert_job(conn, role)
+    client = TestClient(app, base_url="http://localhost")
+    assert client.get("/api/catalog/jobs?view=for_you").json()["total"] == 1
+    with store.session() as conn:
+        for outcome in ("applied", "prepared"):
+            store.record_application(conn, job_id=job_id, company="Example", role=role.title, outcome=outcome)
+    assert client.get("/api/catalog/jobs?view=for_you").json()["total"] == 0
+    assert client.get("/api/catalog/jobs?view=all").json()["jobs"][0]["status"] == "applied"
+    assert client.get("/api/catalog/jobs/" + role.fingerprint).json()["job"]["status"] == "applied"

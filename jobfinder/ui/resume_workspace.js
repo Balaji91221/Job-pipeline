@@ -71,17 +71,38 @@
   el("context").textContent = [job.company, job.location, job.source].filter(Boolean).join(" · ");
   el("jd").value = state.default_jd;
   if (job.description_is_summary) el("jd-hint").textContent = "The capture contains a summary. Paste the complete employer description for more useful coverage.";
+  let alternateJD = state.default_jd;
+  let showingCurrent = false;
+  const stale = () => state.posting_changed && version?.id === state.latest.id;
+  el("swap-jd").hidden = !state.default_jd || state.default_jd === state.latest?.jd;
+  el("jd-choice").textContent = !state.default_jd ? "Paste the full current description below."
+    : el("swap-jd").hidden ? "The captured description is unchanged. Review the other posting details."
+    : "Showing your previous description. Switching preserves edits in this tab until you save.";
+  el("swap-jd").addEventListener("click", () => {
+    if (busy || !stale()) return;
+    // Keep both editable texts in this tab until the user chooses one to save.
+    const jd = el("jd");
+    [jd.value, alternateJD] = [alternateJD, jd.value];
+    showingCurrent = !showingCurrent;
+    el("swap-jd").textContent = showingCurrent ? "Restore my description" : "Load current job description";
+    el("jd-choice").textContent = showingCurrent ? "Showing the current posting. You can restore your edits before saving."
+      : "Your previous description is back. You can switch again before saving.";
+    jd.focus();
+    controls();
+  });
   const inputsChanged = () => !!version && (el("master").value !== version.master || el("jd").value !== version.jd);
   const draftChanged = () => !!version && el("draft").value !== version.draft;
   function controls() {
     const changed = inputsChanged() || draftChanged();
+    el("posting-change").hidden = !stale();
+    el("swap-jd").disabled = busy;
     for (const id of ["master","jd","draft"]) el(id).readOnly = busy;
     el("reuse").disabled = busy || !!el("master").value.trim();
     el("prepare").disabled = busy || !el("master").value.trim() || !el("jd").value.trim();
     el("save").disabled = busy || !draftChanged() || inputsChanged();
-    el("reviewed").disabled = busy || changed || !version || !!version.approved_at;
+    el("reviewed").disabled = busy || stale() || changed || !version || !!version.approved_at;
     el("approve").disabled = el("reviewed").disabled || !el("reviewed").checked;
-    el("downloads").hidden = changed;
+    el("downloads").hidden = changed || stale();
     if (version) el("layout").textContent = changed
       ? "Save your changes to check PDF readability." : pdfStatus(version);
     if (changed) el("reviewed").checked = false;
@@ -93,7 +114,7 @@
     el("jd").value = next.jd;
     el("draft").value = next.draft;
     const number = next.terms.length;
-    el("version").textContent = (next.approved_at ? "Approved" : "Draft") + " · version " + next.id;
+    el("version").textContent = (stale() ? "Previous posting" : next.approved_at ? "Approved" : "Draft") + " · version " + next.id;
     el("score").textContent = number
       ? "Master " + next.before + "% (" + next.before_count + "/" + number + ") → Draft " + next.after + "% (" + next.after_count + "/" + number + ")"
       : "No recognized skill terms to score.";
@@ -106,10 +127,10 @@
     }
     if (!list.childElementCount) list.textContent = "No matching terms.";
     el("missing").textContent = next.missing.join(", ") || (number ? "None." : "Unscored.");
-    el("reviewed").checked = !!next.approved_at;
+    el("reviewed").checked = !stale() && !!next.approved_at;
     const downloads = el("downloads");
     downloads.replaceChildren();
-    if (next.approved_at) {
+    if (next.approved_at && !stale()) {
       if (!next.pdf_problem) downloads.append(link(download(next.id, "pdf"), "Download one-page PDF"));
       downloads.append(link(download(next.id, "txt"), "Download UTF-8 text"));
       downloads.append(link("/autofill?" + new URLSearchParams({job:job.catalog_id}), "Prepare application autofill"));
@@ -139,7 +160,7 @@
     if (busy) return;
     busy = true;
     controls();
-    notice("Saving locally…");
+    notice("Saving draft…");
     try { await fn(); }
     catch (error) { notice(error.message || "The local service could not be reached.", true); }
     finally { busy = false; controls(); }
@@ -151,7 +172,7 @@
     });
     show(item);
     el("review").scrollIntoView({block:"start"});
-    notice("Version " + item.id + " is saved on this computer.");
+    notice("Version " + item.id + " is saved in your workspace.");
   };
   el("prepare").addEventListener("click", () => perform(() => save(true)));
   el("save").addEventListener("click", () => perform(() => save(false)));

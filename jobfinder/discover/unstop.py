@@ -171,6 +171,7 @@ def search(term: str, per_page: int = 50) -> list[JobPosting]:
 
         out.append(JobPosting(
             source="unstop",
+            board_posting_id=str(job.get("id") or "").strip(),
             company=str(organisation.get("name") or "").strip(),
             title=str(job.get("title") or "").strip(),
             location=_location(job, detail),

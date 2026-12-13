@@ -60,10 +60,11 @@
     for (const [input, copy] of copyButtons) {
       copy.disabled = busy || !savedValues[input.name] || input.value !== savedValues[input.name];
     }
-    prepare.disabled = busy || dirty || !Object.values(savedValues).some(Boolean);
+    if (prepare) prepare.disabled = busy || dirty || !Object.values(savedValues).some(Boolean);
   }
 
   function clearPacket() {
+    if (!prepare) return;
     clearTimeout(expiryTimer);
     staged.textContent = "";
     byId("prepared").hidden = true;
@@ -89,7 +90,7 @@
 
   if (opening) {
     byId("review-steps").hidden = true;
-    byId("job-review").hidden = !supported;
+    if (prepare) byId("job-review").hidden = !supported;
     byId("manual-review").hidden = supported;
   }
 
@@ -123,7 +124,7 @@
     message("profile-status", "Saving contact profile…");
     try {
       setValues((await api("profile", {values})).values);
-      message("profile-status", "Contact profile saved on this computer.");
+      message("profile-status", "Contact profile saved.");
     } catch (error) {
       message("profile-status", error.message, true);
     } finally {
@@ -157,7 +158,7 @@
     }, Math.max(0, packet.expires_at - Date.now()));
   }
 
-  prepare.addEventListener("click", async () => {
+  prepare?.addEventListener("click", async () => {
     if (!supported || prepare.disabled) return;
     clearPacket();
     fieldset.disabled = busy = true;

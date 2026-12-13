@@ -74,6 +74,8 @@ class JobPosting:
             return "himalayas:" + hashlib.sha256(self.board_posting_id.encode()).hexdigest()[:32]
         identity = employer_identity(self.source, self.url,
                                      self.board_posting_id or self.req_id)
+        if not identity and self.source == "unstop":
+            identity = unstop_identity(self.url, self.board_posting_id)
         return identity or self.legacy_fingerprint
 
 
@@ -143,6 +145,22 @@ def employer_identity(source, url, posting_id=""):
 def posting_url_alias(url):
     """Proof for promoting historical rows, including changed Amazon URL slugs."""
     return employer_identity("", url) or canonical_job_url(url)
+
+
+def unstop_identity(url, posting_id=""):
+    """Keep publisher IDs separate from employer requisitions and shared index pages."""
+    value = str(posting_id or "").strip()
+    if re.fullmatch(r"[1-9][0-9]*", value):
+        return "unstop:" + value
+    parsed = urlsplit(canonical_job_url(url))
+    if parsed.netloc not in {"unstop.com", "www.unstop.com"}:
+        return ""
+    match = re.fullmatch(r"/(?:jobs/(?:[^/]+-)?|j/)([1-9][0-9]*)", parsed.path)
+    if match:
+        return "unstop:" + match[1]
+    if re.fullmatch(r"/(?:jobs|j)/[^/]+", parsed.path):
+        return "unstop:url:" + hashlib.sha256(parsed.geturl().encode()).hexdigest()[:32]
+    return ""
 
 
 _WS = re.compile(r"\s+")

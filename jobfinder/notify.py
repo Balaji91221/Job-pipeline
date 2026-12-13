@@ -188,7 +188,7 @@ def _eyeball_line(row) -> str:
 
 
 def _take(blocks: list[str], budget: int, noun: str,
-          sep: str) -> tuple[list[str], int]:
+          sep: str) -> tuple[list[str], int, int]:
     """Fill up to `budget` characters, then say how many were left out.
 
     Truncation is the feature. Dumping the whole board reproduces exactly the
@@ -206,19 +206,29 @@ def _take(blocks: list[str], budget: int, noun: str,
         joined = len(sep) if kept else 0
         if used + joined + len(block) + len(sep) + len(more) > budget:
             kept.append(more)
-            return kept, used + joined + len(more)
+            return kept, used + joined + len(more), position
         kept.append(block)
         used += joined + len(block)
-    return kept, used
+    return kept, used, len(blocks)
+
+
+def _bounded_block(block, row):
+    """A single malformed listing must not prevent later jobs from surfacing."""
+    if len(block) <= 1500:
+        return block
+    return (f"{_text(row, 'company')[:32]} - {_text(row, 'title')[:60]} "
+            f"(see job #{_text(row, 'id')} in RoleTrail)")
 
 
 def format_digest(eligible: list, needs_eyeball: list, *, when: str,
                   limit: int = TELEGRAM_LIMIT) -> str:
-    """One message: eligible first, then a compact needs-eyeball list.
+    """One message: eligible first, then a compact needs-eyeball list."""
+    return digest_page(eligible, needs_eyeball, when=when, limit=limit)[0]
 
-    Hard-capped at `limit` characters while *always* stating the true totals,
-    so a truncated digest still tells the truth about how much was found.
-    """
+
+def digest_page(eligible: list, needs_eyeball: list, *, when: str,
+                limit: int = TELEGRAM_LIMIT, coverage: str = "") -> tuple[str, list]:
+    """Return the capped text and only the assessments shown in that message."""
     preferences, _ = search_settings(search_preferences_path())
     eligible = [row for row in eligible or []
                 if eligibility.matches_target_title(_text(row, "title"), preferences)]
@@ -230,11 +240,15 @@ def format_digest(eligible: list, needs_eyeball: list, *, when: str,
     # 08:30 by someone who has not opened the code that day.
     header = (f"RoleTrail - {when}\n"
               f"{len(eligible)} match you, {len(eyeball)} need your look")
+    if coverage:
+        header += "\n" + coverage
 
     if not eligible and not eyeball:
-        return f"{header}\n\n{QUIET_DAY}"
+        note = "No new saved matches to show." if coverage else QUIET_DAY
+        return f"{header}\n\n{note}"[:limit], []
 
     sections: list[str] = []
+    shown = []
     # The totals in the header and the footer must survive truncation, so they
     # are charged against the budget before any requisition is. The 6 covers
     # the three blank-line joins between header, the two sections and footer.
@@ -245,19 +259,20 @@ def format_digest(eligible: list, needs_eyeball: list, *, when: str,
 
     if eligible:
         heading = "JOBS THAT MATCH YOU"
-        kept, used = _take([_eligible_block(i, row)
-                            for i, row in enumerate(eligible, 1)],
-                           max(0, budget - reserve - len(heading) - 1),
-                           "matches", "\n\n")
+        kept, used, count = _take(
+            [_bounded_block(_eligible_block(i, row), row) for i, row in enumerate(eligible, 1)],
+            max(0, budget - reserve - len(heading) - 1), "matches", "\n\n")
+        shown.extend(eligible[:count])
         if kept:
             sections.append(heading + "\n" + "\n\n".join(kept))
             budget -= len(heading) + 1 + used
 
     if eyeball:
         heading = "NEED YOUR LOOK (years not stated)"
-        kept, _ = _take([_eyeball_line(row) for row in eyeball],
-                        max(0, budget - len(heading) - 1),
-                        "to check", "\n")
+        kept, _, count = _take(
+            [_bounded_block(_eyeball_line(row), row) for row in eyeball],
+            max(0, budget - len(heading) - 1), "to check", "\n")
+        shown.extend(eyeball[:count])
         if kept:
             sections.append(heading + "\n" + "\n".join(kept))
 
@@ -265,8 +280,8 @@ def format_digest(eligible: list, needs_eyeball: list, *, when: str,
     if len(text) > limit:
         # Unreachable with the default limit; kept because the cap is a
         # protocol constraint and "mostly under 4096" is not a cap.
-        text = f"{header}\n\n{FOOTER}"
-    return text
+        return f"{header}\n\n{FOOTER}"[:limit], []
+    return text, shown
 
 
 # ── delivery ─────────────────────────────────────────────────────────────────

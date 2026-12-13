@@ -3,11 +3,12 @@
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from jobfinder import collection, config, leads, private_pack, store, tracker
+from jobfinder import autofill, collection, config, leads, private_pack, store, tracker, workflow_agent
 from jobfinder.discover.base import JobPosting
 from jobfinder.web import app
 
@@ -135,6 +136,7 @@ def test_draft_approval_packet_and_real_tracker_state(workspace):
     assert prepared["vacancy"]["packet_prepared_at"]
     assert prepared["vacancy"]["tracker_stage"] == "prepared" and not prepared["vacancy"]["applied"]
     assert prepared["next"]["id"] == "log"
+    assert prepared["next"]["label"] == "Record a submitted application"
     assert prepared["next"]["href"] == f"/tracker?id={record}#record"
     with tracker.session(write=True) as conn:
         tracker.record_sent(conn, record, at="2026-06-07T12:30Z", channel="careers_page", source="none")
@@ -143,6 +145,50 @@ def test_draft_approval_packet_and_real_tracker_state(workspace):
     assert sent["vacancy"]["applied"] and sent["vacancy"]["tracker_stage"] == "applied"
     assert sent["vacancy"]["follow_up_at"] == "2026-06-08"
     assert sent["next"]["id"] == "follow_up"
+
+
+def test_packet_expiry_and_newer_approval_require_fresh_handoff(workspace):
+    job = replace(JOB, description=JD)
+    save_job(job)
+    key = job.fingerprint
+    command(workspace, key, command="start", confirmed=True)
+    endpoint = "/api/resume/versions"
+    version = workspace.post(endpoint, headers=HEADERS, json={
+        "job": key, "master": MASTER, "jd": JD,
+    }).json()["id"]
+    workspace.post(f"{endpoint}/{version}/approve", headers=HEADERS, json={"reviewed": True}).raise_for_status()
+    with store.session() as conn:
+        autofill.update_profile(conn, {"first": "Example"})
+        autofill.prepare_packet(conn, key)
+    assert state(workspace, key)["vacancy"]["packet_recent"]
+    newer = workspace.post(endpoint, headers=HEADERS, json={
+        "job": key, "master": MASTER + "\n- Tested Python services.", "jd": JD, "base_id": version,
+    }).json()["id"]
+    workspace.post(f"{endpoint}/{newer}/approve", headers=HEADERS, json={"reviewed": True}).raise_for_status()
+    assert state(workspace, key)["next"]["id"] == "autofill"
+    now = datetime.now(timezone.utc)
+    with store.session() as conn:
+        # Keep the receipt for history even after the extension can no longer use it.
+        approved = now - timedelta(hours=1)
+        conn.execute("UPDATE resume_versions SET approved_at=? WHERE id=?", (approved.isoformat(), newer))
+        autofill.prepare_packet(conn, key, now=now - timedelta(milliseconds=autofill.PACKET_TTL_MS))
+    expired = state(workspace, key)
+    assert expired["vacancy"]["packet_prepared_at"] and not expired["vacancy"]["packet_recent"]
+    assert expired["next"]["id"] == "autofill" and not expired["vacancy"]["applied"]
+    with store.session() as conn:
+        autofill.prepare_packet(conn, key)
+        conn.execute("UPDATE jobs SET location=? WHERE fingerprint=?", ("Singapore", key))
+    changed = state(workspace, key)
+    assert not changed["vacancy"]["packet_recent"] and changed["vacancy"]["posting_changed"]
+    assert changed["next"]["id"] == "prepare" and "posting changed" in changed["next"]["detail"]
+    page = workspace.get("/autofill", params={"job": key})
+    assert "posting changed" in page.text and "Download approved PDF" not in page.text
+
+
+def test_collect_command_opens_supported_scan_page(workspace, monkeypatch):
+    assert command(workspace, command="collect")["result"]["href"] == "/workbench#findBtn"
+    monkeypatch.setattr(workflow_agent, "is_hosted", lambda: True)
+    assert command(workspace, command="collect")["result"]["href"] == "/collection"
 
 
 def test_queues_and_guarded_inputs(workspace):

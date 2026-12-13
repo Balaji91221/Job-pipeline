@@ -3,6 +3,8 @@
 from html import escape
 from pathlib import Path
 
+from .hosted_access import is_hosted
+
 _UI = Path(__file__).with_name("ui")
 STYLE = (_UI / "workspace.css").read_text(encoding="utf-8")
 _NAV = (_UI / "workspace.html").read_text(encoding="utf-8")
@@ -22,7 +24,8 @@ THEME_HEAD = """<script data-workspace-theme>
 def navigation(active: str) -> str:
     """Each link has one stable key. The catalog updates its current feed in-place."""
     html = _NAV.replace('data-page="' + escape(active) + '"', 'aria-current="page"', 1)
-    return html.replace("<!-- PAGE -->", escape(active))
+    mode = "Private cloud workspace" if is_hosted() else "Local workspace"
+    return html.replace("<!-- PAGE -->", escape(active)).replace("<!-- WORKSPACE MODE -->", mode)
 
 
 def workspace(markup: str, active: str) -> str:

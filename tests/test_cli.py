@@ -19,6 +19,7 @@ from .test_pipeline_stub import CANNED_KEYWORDS, JD, make_tailored
 def cli(monkeypatch, tmp_path, master_tex):
     """Isolated DB, isolated output dir, stubbed LLM and compiler."""
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(config, "DEFAULT_PROVIDER", "anthropic")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-stub")
 
     master = tmp_path / "master.tex"
@@ -202,6 +203,24 @@ class TestApplyCommand:
         with store.session(config.DB_PATH) as conn:
             assert store.list_applications(conn)[0]["outcome"] == "applied"
             assert store.get_job(conn, job_id)["status"] == "applied"
+
+    def test_no_duplicate_or_reopening_after_submit(self, cli):
+        job_id = self._store_job()
+        options = ["apply", str(job_id), "--resume", cli["master"], "--output", cli["out"]]
+        assert jf.main(options + ["--mark-applied"]) == 0
+        assert jf.main(options + ["--mark-applied"]) == 1
+        assert jf.main(options) == 1
+        with store.session() as conn:
+            assert len(store.list_applications(conn)) == 1
+            assert store.get_job(conn, job_id)["status"] == "applied"
+
+    @pytest.mark.parametrize("status", ["expired", "closed", "withdrawn", "archived"])
+    def test_inactive_job_stops_before_tailoring(self, cli, monkeypatch, status):
+        job_id = self._store_job()
+        with store.session() as conn:
+            conn.execute("UPDATE jobs SET status=? WHERE id=?", (status, job_id))
+        monkeypatch.setattr(jf, "saved_description", lambda *_: pytest.fail("retrieved inactive job"))
+        assert jf.main(["apply", str(job_id)]) == 1
 
     def test_unknown_job_id_exits_one(self, cli, capsys):
         assert jf.main(["apply", "999", "--resume", cli["master"]]) == 1

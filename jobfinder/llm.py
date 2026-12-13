@@ -13,6 +13,8 @@ import random
 import os
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 
@@ -24,10 +26,12 @@ class LLMError(RuntimeError):
 
 
 class GatewayThrottled(LLMError):
-    def __init__(self, provider: str, waited: float = 0, retry_after: float = 0):
+    def __init__(self, provider: str, waited: float = 0, retry_after: float = 0,
+                 *, status_code: int = 429):
         super().__init__(f"{provider} gateway is throttling requests. "
                          f"Waited {waited:g} seconds in retry delays.")
         self.retry_after = retry_after
+        self.status_code = status_code
 
 
 class CredentialRejected(LLMError):
@@ -71,7 +75,7 @@ def _check_http_error(provider: str, response) -> None:
     if status == 429 or (status >= 400 and re.search(
             r"rate[ _-]?limit(?:ed|error|ing|_error)?\b|too many requests", body)):
         headers = getattr(response, "headers", {})
-        raise GatewayThrottled(provider, retry_after=_retry_after_seconds(
+        raise GatewayThrottled(provider, status_code=status, retry_after=_retry_after_seconds(
             headers.get("Retry-After", "")))
     if 500 <= status <= 599:
         raise _TransientFailure(f"{provider} returned HTTP {status}.")
@@ -106,29 +110,21 @@ def estimate_tokens(text: str) -> int:
 def extract_json(raw: str) -> dict:
     """Three strategies, in order of trust. Ported from resume_studio, where
     this is what made Call 1 reliable."""
-    try:
-        return json.loads(raw)
-    except Exception:
-        pass
-
     stripped = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.IGNORECASE)
     stripped = re.sub(r"\s*```$", "", stripped).strip()
-    try:
-        return json.loads(stripped)
-    except Exception:
-        pass
-
+    candidates = [raw, stripped]
     start, end = raw.find("{"), raw.rfind("}")
     if start != -1 and end > start:
+        candidates.append(raw[start:end + 1])
+    for candidate in dict.fromkeys(candidates):
         try:
-            return json.loads(raw[start : end + 1])
-        except Exception:
-            pass
-
-    raise LLMError(
-        "Could not parse JSON from the model response.\n"
-        f"First 500 chars:\n{raw[:500]}"
-    )
+            parsed = json.loads(candidate)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+        break
+    raise LLMError("Could not parse a JSON object from the model response.")
 
 
 def strip_code_fences(raw: str) -> str:
@@ -189,6 +185,25 @@ def check_key(provider: str) -> tuple[bool, str]:
 
 
 last_usage: Usage | None = None
+_USAGE: ContextVar[list[Usage] | None] = ContextVar("llm_usage", default=None)
+
+
+@contextmanager
+def capture_usage():
+    """Collect successful responses for this operation, isolated from other workers."""
+    records: list[Usage] = []
+    token = _USAGE.set(records)
+    try:
+        yield records
+    finally:
+        _USAGE.reset(token)
+
+
+def record_usage(usage: Usage) -> None:
+    global last_usage
+    last_usage = usage
+    if (records := _USAGE.get()) is not None:
+        records.append(usage)
 
 
 def call_llm(
@@ -209,7 +224,6 @@ def call_llm(
     override is applied by shallow-copying the provider spec, so none of the
     three transport functions need to know about it.
     """
-    global last_usage
     name, spec = resolve_provider(provider)
     ok, message = check_key(name)
     if not ok:
@@ -228,6 +242,11 @@ def call_llm(
         raise LLMError("JF_LLM_RETRY_WAIT_SECONDS must be finite and non-negative.")
     if retries is not None and retries < 1:
         raise LLMError("retries must allow at least one attempt.")
+    # Only a default ICA tailoring call may switch models. Keep explicit
+    # classifier models and one-shot probes on exactly their requested model.
+    fallback = (config.env("ICA_FALLBACK_MODEL").strip()
+                if name == "ica" and model is None and retries is None else "")
+    consecutive_limits = 0
     waited = 0.0
     attempt = 0
     while True:
@@ -242,17 +261,24 @@ def call_llm(
             else:
                 text, usage = _call_openai_compatible(
                     spec, system_prompt, user_prompt, max_tokens)
-            last_usage = usage
+            record_usage(usage)
             return text
         except GatewayThrottled as exc:
             remaining = budget - waited
             if (remaining <= 0 or exc.retry_after > remaining or
                     (retries is not None and attempt >= retries)):
-                raise GatewayThrottled(name, round(waited, 2), exc.retry_after) from None
+                raise GatewayThrottled(name, round(waited, 2), exc.retry_after,
+                                       status_code=exc.status_code) from None
             ceiling = min(60.0, 2 ** min(attempt, 6))
             delay = min(remaining, max(exc.retry_after,
                                        random.uniform(ceiling / 2, ceiling)))
+            consecutive_limits = consecutive_limits + 1 if exc.status_code == 429 else 0
+            if fallback and consecutive_limits == 2:
+                # Preserve the same gateway, wait budget, jitter and Retry-After.
+                spec = {**spec, "model": fallback}
+                fallback = ""
         except _TransientFailure as exc:
+            consecutive_limits = 0
             delay = min(2 ** min(attempt, 6), budget - waited)
             if attempt >= (retries or 3) or delay <= 0:
                 raise LLMError(f"{name} call failed after {attempt} attempts: {exc}") from None
@@ -330,8 +356,7 @@ def _call_openai_compatible(spec, system_prompt, user_prompt, max_tokens):
 # ── ICA gateway ──────────────────────────────────────────────────────────────
 # Response shapes to try, in order. The ICA gateway's payload is not publicly
 # documented, so extraction is tolerant rather than assumed: whichever of these
-# yields a non-empty string wins, and an unrecognised shape reports the raw
-# payload instead of failing silently.
+# yields a non-empty string wins. Diagnostics never include a response body.
 ICA_TEXT_PATHS: tuple[tuple, ...] = (
     ("choices", 0, "message", "content"),   # OpenAI-compatible
     ("choices", 0, "text"),
@@ -411,7 +436,11 @@ def _finished_on_length_while_thinking(payload) -> bool:
 def extract_ica_text(payload) -> str:
     """Pull the assistant text out of whatever shape ICA returned."""
     if isinstance(payload, str):
-        return payload.strip()
+        text = payload.strip()
+        if not text or re.search(r"<!doctype\s+html\b|<(?:html|head|body|title|form|script|meta)\b",
+                                 text, re.IGNORECASE):
+            raise LLMError("ICA returned an empty or HTML response. Check the gateway URL and sign-in settings.")
+        return text
 
     # Block lists are checked before the indexed paths below. Indexing block 0
     # would silently truncate a multi-block response, which for Call 2 means a
@@ -446,12 +475,7 @@ def extract_ica_text(payload) -> str:
             "call."
         )
 
-    raise LLMError(
-        "Could not find the response text in the ICA payload. Add the correct "
-        "path to ICA_TEXT_PATHS in jobfinder/llm.py.\nPayload keys: "
-        f"{list(payload) if isinstance(payload, dict) else type(payload)}\n"
-        f"First 600 chars: {str(payload)[:600]}"
-    )
+    raise LLMError("ICA returned an unexpected response shape. Check ICA_TEXT_PATHS in jobfinder/llm.py.")
 
 
 def split_namespace(base_url: str) -> tuple[str, str | None]:
@@ -521,7 +545,7 @@ def ica_body(style: str, model: str, system_prompt: str, user_prompt: str,
                 "system_prompt": system_prompt,
                 "parameters": {"max_new_tokens": max_tokens}}
     # default: openai-compatible
-    body = {"model": model, "max_tokens": max_tokens,
+    body = {"model": model, "max_tokens": max_tokens, "stream": False,
             "messages": [{"role": "system", "content": system_prompt},
                          {"role": "user", "content": user_prompt}]}
     if effort:
@@ -537,6 +561,20 @@ def looks_like_auth_error(body: str) -> bool:
     """
     lowered = (body or "").lower()
     return any(marker in lowered for marker in config.ICA_AUTH_ERROR_MARKERS)
+
+
+def _ica_payload(response, *, allow_text=False):
+    """Do not mistake a gateway sign-in page or broken JSON for a valid reply."""
+    content_type = getattr(response, "headers", {}).get("Content-Type", "")
+    media = content_type.partition(";")[0].strip().lower()
+    if media in {"text/html", "application/xhtml+xml"}:
+        raise LLMError("ICA returned HTML. Check the gateway URL and sign-in settings.")
+    try:
+        return response.json()
+    except (ValueError, RecursionError):
+        if allow_text and media in {"", "text/plain"} and not response.text.lstrip().startswith(("{", "[")):
+            return response.text
+        raise LLMError("ICA did not return valid JSON. Check the gateway URL and response format.") from None
 
 
 def _call_ica(spec, system_prompt, user_prompt, max_tokens):
@@ -558,13 +596,11 @@ def _call_ica(spec, system_prompt, user_prompt, max_tokens):
 
     response = _post(url, headers=headers, json=body, timeout=config.ICA_TIMEOUT)
     _check_http_error("ica", response)
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = response.text
-
+    payload = _ica_payload(response, allow_text=True)
     text = extract_ica_text(payload)
     used = payload.get("usage", {}) if isinstance(payload, dict) else {}
+    if not isinstance(used, dict):
+        used = {}
     usage = Usage(
         "ica", model,
         used.get("prompt_tokens", used.get("input_tokens", 0)) or 0,
@@ -583,16 +619,23 @@ def list_ica_models(namespace: str | None = None) -> list[dict]:
     if not ok:
         raise LLMError(message)
     url = ica_list_url(spec["base_url"], namespace)
-    response = requests.get(
-        url, headers={"Authorization": f"Bearer {api_key}",
-                      "Accept": "application/json"},
-        timeout=config.ICA_LIST_TIMEOUT)
-    if response.status_code != 200:
-        raise LLMError(f"GET {url} returned HTTP {response.status_code}: "
-                       f"{response.text[:300]}")
-    payload = response.json()
-    items = payload.get("data", payload) if isinstance(payload, dict) else payload
-    return items if isinstance(items, list) else []
+    try:
+        response = requests.get(
+            url, headers={"Authorization": f"Bearer {api_key}",
+                          "Accept": "application/json"},
+            timeout=config.ICA_LIST_TIMEOUT)
+    except (requests.RequestException, ValueError):
+        raise LLMError("Could not retrieve the ICA model list. Check the gateway connection.") from None
+    _check_http_error("ica", response)
+    payload = _ica_payload(response)
+    items = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(items, list) or not items:
+        raise LLMError("ICA returned an empty or unexpected model list. Check the namespace and permissions.")
+    for item in items:
+        model_id = (item.get("id") or item.get("name")) if isinstance(item, dict) else None
+        if not isinstance(model_id, str) or not model_id.strip() or not model_id.isprintable():
+            raise LLMError("ICA returned an invalid model entry. Expected a model id or name.")
+    return items
 
 
 def probe_ica(verbose: bool = True) -> dict | None:
@@ -627,28 +670,22 @@ def probe_ica(verbose: bool = True) -> dict | None:
             response = requests.post(url, headers=headers, json=body,
                                      timeout=60)
         except Exception as exc:  # noqa: BLE001 - network shape is the subject
-            return None, f"{type(exc).__name__}: {exc}"
+            return None, type(exc).__name__
         return response, None
 
     def say(message):
         if verbose:
             print(message)
 
-    def read(response):
-        try:
-            return response.json()
-        except ValueError:
-            return response.text
-
     def succeed(path, header, prefix, style, response, body_field=None):
         """Confirm a 200 is actually readable before declaring victory."""
         try:
-            text = extract_ica_text(read(response))
+            extract_ica_text(_ica_payload(response, allow_text=True))
         except LLMError as exc:
             say(f"    200  responded, but the text location is unknown:\n"
                 f"         {exc}")
             return None
-        say(f"    200  -> {text[:60]!r}")
+        say("    200  readable reply")
         found = {"ICA_INVOKE_PATH": path, "ICA_REQUEST_STYLE": style}
         if body_field:
             found["ICA_AUTH_BODY_FIELD"] = body_field
@@ -701,7 +738,7 @@ def probe_ica(verbose: bool = True) -> dict | None:
         if looks_like_auth_error(response.text):
             say(f"    {response.status_code:<4} {label}  credential rejected")
         else:
-            say(f"    {response.status_code:<4} {label}  {response.text[:70]}")
+            say(f"    {response.status_code:<4} {label}")
             plausible.append((header, prefix, body_field))
         return None
 
@@ -745,8 +782,7 @@ def probe_ica(verbose: bool = True) -> dict | None:
                                 body_field=body_field)
                 if found:
                     return found
-            say(f"    {response.status_code:<4} {style:<10} via {where}  "
-                f"{response.text[:60]}")
+            say(f"    {response.status_code:<4} {style:<10} via {where}")
 
     say("")
     say("  Nothing produced a readable 200.")

@@ -16,6 +16,23 @@ def replace_bullet(tex: str, old: str, new: str) -> str:
 
 
 class TestFabricationCatchesRealRisks:
+    @pytest.mark.parametrize("term", ["Kubernetes", "kubernetes", "Kubernetes-based", "OpenAI", "MCP"])
+    def test_target_label_cannot_license_an_experience_claim(self, master_tex, term):
+        role = "Kubernetes and MCP Engineer"
+        target = f"{role} candidate for OpenAI; "
+        labeled = replace_bullet(master_tex, "AI/ML engineer", target + "AI/ML engineer")
+        assert guards.check_fabrication(master_tex, labeled, "OpenAI", role).passed
+        claimed = replace_bullet(labeled, "Build and ship reusable components",
+                                 f"Build and ship {term} services")
+        result = guards.check_fabrication(master_tex, claimed, "OpenAI", role)
+        assert result.blocked and any(term in problem for problem in result.problems)
+
+    def test_target_role_cannot_license_a_skill_even_without_metadata(self, master_tex):
+        edited = replace_bullet(master_tex, "Java, Python, JavaScript", "Java, Python, JavaScript, Golang")
+        assert guards.check_fabrication(master_tex, edited, role="Golang Developer").blocked
+        assert guards.check_fabrication(master_tex, edited, role="Golang Developer",
+                                         allowlist={"golang"}).passed
+
     def test_catches_invented_technology(self, master_tex):
         tailored = replace_bullet(
             master_tex,
@@ -53,6 +70,11 @@ class TestFabricationCatchesRealRisks:
 
 
 class TestFabricationDoesNotCryWolf:
+    def test_ordinary_words_can_also_be_technology_names(self, master_tex):
+        tailored = replace_bullet(master_tex, "Build and ship reusable components",
+                                  "Shipped a solid implementation in the spring")
+        assert guards.check_fabrication(master_tex, tailored, role="Kubernetes Engineer").passed
+
     def test_identical_input_passes(self, master_tex):
         result = guards.check_fabrication(master_tex, master_tex)
         assert result.passed, result.problems

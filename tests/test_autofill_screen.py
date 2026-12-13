@@ -3,13 +3,14 @@
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
 
-from jobfinder import config, store
+from jobfinder import config, database, store
 from jobfinder.discover.base import JobPosting
 from jobfinder.web import app
 
@@ -56,6 +57,61 @@ def test_exact_vacancy_and_manual_fallback(workspace):
     assert client.get("/autofill", params={"job": "unknown"}).status_code == 404
     with store.session() as conn:
         assert conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0] == 0
+
+
+def test_hosted_form_offers_copy_instead_of_local_extension(workspace, monkeypatch):
+    local, supported, _ = workspace
+    params = {"job": supported}
+    assert "Local workspace" in local.get("/autofill", params=params).text
+    origin = "https://roletrail.test"
+    for key, value in {
+        "JF_HOSTED": "1", "JF_AUTH_MODE": "vercel", "VERCEL": "1",
+        "JF_VERCEL_PROTECTION": "all", "JF_ALLOWED_ORIGINS": origin,
+        "TURSO_DATABASE_URL": "libsql://fixture.invalid", "TURSO_AUTH_TOKEN": "fixture-token",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(database, "connect", lambda path: sqlite3.connect(path))
+    hosted = TestClient(app, base_url=origin)
+    page = hosted.get("/autofill", params=params)
+    assert page.status_code == 200
+    assert "Private cloud workspace" in page.text
+    assert "in your private cloud database" in page.text
+    assert "on this computer" not in page.text
+    assert 'data-supported="false"' in page.text and "Manual application" in page.text
+    assert "Use Copy" in page.text and "Open original posting" in page.text
+    assert 'id="prepare"' not in page.text and "/autofill/extension.zip" not in page.text
+    assert "Use prepared application" not in page.text
+
+
+def test_only_latest_approved_printable_pdf_is_offered(workspace):
+    client, supported, _ = workspace
+    params = {"job": supported}
+    headers = {"Origin": "http://localhost", "X-RoleTrail": "local"}
+    endpoint = "/api/resume/versions"
+
+    def save(master, base=None):
+        result = client.post(endpoint, headers=headers, json={
+            "job": supported, "master": master, "jd": "Python", "base_id": base,
+        })
+        result.raise_for_status()
+        return result.json()["id"]
+
+    def approve(version):
+        client.post(f"{endpoint}/{version}/approve", headers=headers, json={"reviewed": True}).raise_for_status()
+
+    first = save("Morgan Example\n- Built Python services.")
+    approve(first)
+    link = f"{endpoint}/{first}/download/pdf"
+    assert link in client.get("/autofill", params=params).text
+    assert client.get(link).status_code == 200
+    second = save("Morgan Example\n" + "- Built Python services.\n" * 90, first)
+    draft = client.get("/autofill", params=params).text
+    assert "Review the latest draft" in draft and link not in draft
+    approve(second)
+    blocked = client.get("/autofill", params=params).text
+    assert "PDF unavailable" in blocked and "exceeds one page" in blocked
+    assert "Download approved PDF" not in blocked and "Open résumé studio" in blocked
+    assert client.get(f"{endpoint}/{second}/download/pdf").status_code == 422
 
 
 def test_browser_copy_and_explicit_staging(workspace, tmp_path):

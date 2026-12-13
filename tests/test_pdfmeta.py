@@ -173,6 +173,11 @@ class TestKeywordIntersection:
         assert pdfmeta.body_keywords(["Java", "java", "JAVA"],
                                      self.BODY) == ["Java"]
 
+    def test_substrings_do_not_create_unsupported_metadata(self):
+        body = "JavaScript maintained answers in Google Docs using C++ and C#."
+        assert pdfmeta.body_keywords(["Java", "AI", "Go", "C", "C++", "C#", "JavaScript"], body) == [
+            "C++", "C#", "JavaScript"]
+
     def test_inject_intersects_against_the_tex_body_by_default(self, master_tex):
         out = pdfmeta.inject_hypersetup(
             master_tex, "T", "A", "S",

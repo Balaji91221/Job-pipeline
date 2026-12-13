@@ -13,7 +13,6 @@ import hmac
 import re
 import threading
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -24,7 +23,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from . import (collection, compiler, config, eligibility, llm, market, notify, referrals,
                store, tailor, workbench)
 from .advisor import router as advisor_router
-from .advisor_review import ZONE, freshness, inactive
+from .advisor_review import require_current_job as _require_current_job
 from .agent_cycle import router as agent_cycle_router
 from .agent_screen import router as agent_screen_router
 from .agent_team import router as agent_team_router
@@ -584,18 +583,32 @@ def api_pdf(application_id: int):
 async def _hosted_find():
     from . import hosted_collection, hosted_tasks
 
+    busy = {"started": False, "completed": False, "scan_state": "busy",
+            "error": "A search is already running."}
     owner = await asyncio.to_thread(hosted_tasks.claim, "find", notes=[], found=0, unique=0, new=0)
     if owner is None:
-        return JSONResponse({"error": "a search is already running"}, 409)
+        return JSONResponse(busy, 409)
     with hosted_tasks.owner_scope(owner):
         try:
             result = await asyncio.to_thread(hosted_collection.run_scan)
-            _set_task("find", **result)
+            await asyncio.to_thread(_set_task, "find", **result)
         except Exception:
-            _set_task("find", state="error",
-                      error="The source scan could not finish. Review source coverage and retry.")
-            return JSONResponse({"error": "The source scan could not finish."}, 503)
-    return {"started": True, "completed": True}
+            await asyncio.to_thread(_set_task, "find", state="error",
+                                    error="The source scan could not finish. Review source coverage and retry.")
+            return JSONResponse({"completed": False, "scan_state": "failed",
+                                 "error": "The source scan could not finish."}, 503)
+
+    # A board outage or lost lease returns a receipt instead of raising.
+    # Expose only the summary. Source diagnostics stay in the task record.
+    state = result.get("scan_state", "failed")
+    summary = {key: result[key] for key in ("run_id", "successful", "failures", "new") if key in result}
+    summary["scan_state"] = state
+    if state == "busy":
+        return JSONResponse({**summary, **busy}, 409)
+    if result.get("state") != "done" or state not in {"ok", "partial"}:
+        return JSONResponse({**summary, "started": True, "completed": False,
+                             "error": "The source scan could not finish. Review source coverage and retry."}, 503)
+    return {**summary, "started": True, "completed": True}
 
 
 @app.get("/api/cron/collect")
@@ -720,21 +733,6 @@ async def api_tailor(job_id: int = Form(None), company: str = Form(None),
 
     threading.Thread(target=work, daemon=True).start()
     return {"started": True}
-
-
-def _require_current_job(job, job_id):
-    if job is None:
-        raise ValueError(f"no job with id {job_id}")
-    now = datetime.now(timezone.utc)
-    if inactive(job, now):
-        raise ValueError("This saved posting is closed or past its stated deadline.")
-    facts = freshness(first=job["first_seen"], last=job["last_seen"], published=None,
-                      today=now.astimezone(ZONE).date())
-    if facts["observation_status"] in {"stale", "unknown"}:
-        raise ValueError(
-            "The saved posting needs a fresh check. Open it on the employer site "
-            "and paste the current job description."
-        )
 
 
 # ── Page ─────────────────────────────────────────────────────────────────────

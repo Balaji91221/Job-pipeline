@@ -24,10 +24,12 @@ class TestExtractJson:
         raw = 'text {"a": {"b": [1, 2]}, "c": "}"} trailing'
         assert llm.extract_json(raw)["a"]["b"] == [1, 2]
 
-    def test_unparseable_raises_with_the_payload(self):
+    @pytest.mark.parametrize("raw", ["private upstream text", '["private"]', '"private"', '42', 'null'])
+    def test_unparseable_metadata_does_not_echo_the_payload(self, raw):
         with pytest.raises(llm.LLMError) as excinfo:
-            llm.extract_json("I cannot help with that.")
-        assert "I cannot help" in str(excinfo.value)
+            llm.extract_json(raw)
+        assert "JSON object" in str(excinfo.value)
+        assert raw not in str(excinfo.value)
 
 
 class TestStripCodeFences:

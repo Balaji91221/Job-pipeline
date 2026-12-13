@@ -9,6 +9,11 @@
 <div id="studio" hidden>
 <section id="source-section"><h2>Source material</h2>
 <p class="muted">Your master and the job description are saved privately on this computer with each version.</p>
+<div id="posting-change" class="analysis" hidden>
+<p role="alert"><strong>The employer posting changed.</strong> Check the role, location and requirements, then prepare a new draft for review. The previous version stays in history.</p>
+<button id="swap-jd" class="secondary" type="button" aria-controls="jd">Load current job description</button>
+<p id="jd-choice" class="hint" role="status"></p>
+</div>
 <div class="inputs">
 <div><label for="master">Master résumé</label><p class="hint" id="master-hint">Start with your name. Keep headings and dates on separate lines. Prefix achievement bullets with a dash.</p>
 <textarea id="master" rows="12" maxlength="45000" aria-describedby="master-hint" spellcheck="false"></textarea>

@@ -36,9 +36,9 @@ pdfTeX fingerprint. Neither reason depends on the ATS myth.
 from __future__ import annotations
 
 import re
-import unicodedata
 from datetime import datetime
 
+from . import scoring
 from .latex import DOCUMENT_TOKEN, _match_group, latex_escape, tex_to_text
 
 # Windows-reserved characters plus the punctuation that shows up in real
@@ -74,27 +74,21 @@ def build_title(author: str, company: str = "") -> str:
 
 
 # ── Keyword honesty ──────────────────────────────────────────────────────────
-def _fold(text: str) -> str:
-    """NFKC + casefold + collapsed whitespace, so a multi-word keyword still
-    matches a body that wrapped it across a line."""
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).casefold()
-
-
 def body_keywords(keywords: list[str], body_text: str) -> list[str]:
     """The keywords that actually appear in the body text, in the given order.
 
     Pure, so the rule is testable without a compile. Duplicates collapse, since
     a repeated /Keywords entry is noise either way.
     """
-    haystack = _fold(body_text)
+    haystack = scoring._normalise(body_text)
     kept: list[str] = []
     seen: set[str] = set()
     for keyword in keywords:
         term = (keyword or "").strip()
-        folded = _fold(term)
+        folded = scoring._normalise(term)
         if not folded or folded in seen:
             continue
-        if folded in haystack:
+        if scoring._contains_literal(haystack, term):
             kept.append(term)
             seen.add(folded)
     return kept

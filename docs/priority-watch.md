@@ -22,7 +22,7 @@ python -m jobfinder.watch --board greenhouse:databricks --board ashby:notion --s
 The default interval is daily. Schedule the command once daily on your always-on machine with Task Scheduler or cron. Where you have confirmed a specific board permits a shorter interval, set the interval on the baseline **and** on scheduled invocations. A fifteen-minute example for cron appears below. Replace the working directory and virtual environment with your absolute paths. Keep the job database on persistent storage. No background schedule is installed by this command.
 
 ```cron
-*/15 * * * * cd /absolute/path/to/Job-finder && .venv/bin/python -m jobfinder.watch --board greenhouse:databricks --interval-minutes 15 --send
+*/15 * * * * cd /absolute/path/to/Job-pipeline && .venv/bin/python -m jobfinder.watch --board greenhouse:databricks --interval-minutes 15 --send
 ```
 
 Each board has a persistent minimum interval. The built-in floor is fifteen minutes. An earlier existing reservation remains effective if you later shorten the interval. A 429 defers all selected boards on that provider until the later of the configured interval or Retry-After. A missing Retry-After defaults to one hour. Redirects, incomplete snapshots and malformed job lists do not overwrite the last successful snapshot.
@@ -37,3 +37,15 @@ Each board has a persistent minimum interval. The built-in floor is fifteen minu
 - There is no claim to be the first applicant or subscriber. Employer publishing delays, poll times, outages, partial feeds and delivery latency all affect detection. Closed roles are reconciled on the next successful snapshot. An opening may close between polling and delivery.
 
 Provider references: [Greenhouse Job Board API](https://developers.greenhouse.io/job-board.html), [Lever Postings API](https://github.com/lever/postings-api), [Ashby public posting API](https://developers.ashbyhq.com/docs/public-job-posting-api).
+
+## Optional local preparation
+
+Follow [the pilot setup](pilot-setup.md) for a complete example. Keep the local dashboard open to follow the links printed by the watcher. Supply a UTF-8 text résumé at `private/priority-master.txt`. The watcher accepts up to five registered boards. The minimum interval is 15 minutes per board, subject to source permissions.
+
+- `--loop` keeps the process active until interrupted. It observes reservations and cooldowns.
+- `--prefer-india` prioritizes India, then worldwide remote, then other markets.
+- `--include-delayed` admits newly seen postings published up to 24 hours before the check. `--include-undated` accepts unknown publication times.
+- `--prepare` captures up to five changes per board per pass in the local catalog using the same snapshot. It evaluates eligibility and may create a Studio draft. Drafting selects complete supplied bullets. It uses no model and submits no applications. An alert can precede a rejection during full screening.
+- `--send` enables personal Telegram delivery. Omit this flag for a silent run. `--dry-run` excludes both preparation and sending but still records a baseline and local watch state.
+
+New drafts require review. Material corrections during the first day can refresh the posting without replacing the existing draft. Recheck the employer's live page before using the file. Keep the same watch database across runs.

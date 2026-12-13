@@ -88,7 +88,8 @@ function urlFor(query) {
     if (query[field]) params.set(field, query[field]);
   }
   if (query.page > 1) params.set('page', query.page);
-  return '/jobs' + (params.size ? '?' + params.toString() : '');
+  const search = params.toString();
+  return '/jobs' + (search ? '?' + search : '');
 }
 
 function setState(changes, {replace = false, focus = false, preserveInput = false} = {}) {
@@ -263,6 +264,16 @@ function dateLabel(value) {
   return new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC'}).format(date);
 }
 
+const observationFormat = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata'
+});
+
+function observationLabel(value) {
+  if (!value || !value.includes('T')) return dateLabel(value);
+  const stamp = new Date(value);
+  return Number.isNaN(+stamp) ? '' : observationFormat.format(stamp) + ' IST';
+}
+
 function employerMark(company) {
   const words = (company || '').match(/[\p{L}\p{N}]+/gu) || [];
   const initials = words.length > 1 ? words[0][0] + words[1][0] : Array.from(words[0] || '•').slice(0, 2).join('');
@@ -315,8 +326,8 @@ function bookmarkButton(job, detail = false) {
 function card(job) {
   const link = safe(urlFor({...state, job: job.id}));
   const posted = dateLabel(job.posted_at);
-  const observed = dateLabel(job.first_seen);
-  const date = posted ? 'Posted ' + posted : observed ? 'Found ' + observed : '';
+  const observed = observationLabel(job.first_seen);
+  const date = [observed && 'Found ' + observed, posted && 'Posted ' + posted].filter(Boolean).join(' · ');
   const description = job.summary || job.description;
   return `<article class="card">
     ${employerMark(job.company)}
@@ -457,8 +468,8 @@ function detailHTML(job) {
   const resumeUrl = "/resume?job=" + encodeURIComponent(job.id);
   const workbench = /^\/workbench\?job_id=\d+#tailor$/.test(job.workbench_url || '') ? job.workbench_url : '';
   const sourceDate = dateLabel(job.source_date);
-  const firstSeen = dateLabel(job.first_seen);
-  const lastSeen = dateLabel(job.last_seen);
+  const firstSeen = observationLabel(job.first_seen);
+  const lastSeen = observationLabel(job.last_seen);
   const posted = dateLabel(job.posted_at);
   const sourceLabel = {
     updated: 'Source updated', 'posting estimate': 'Source estimate', 'source date': 'Source date',

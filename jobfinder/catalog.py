@@ -95,7 +95,9 @@ _SKILLS = (
     "PostgreSQL", "MySQL", "MongoDB", "Redis", "Kafka", "Docker", "Kubernetes", "Terraform",
     "AWS", "Azure", "GCP", "Git", "Linux", "Jenkins", "Selenium", "Playwright", "PyTorch",
     "TensorFlow", "scikit-learn", "Hugging Face", "LangChain", "LangGraph", "LlamaIndex",
-    "Retrieval-augmented generation", "RAG", "LLMs", "MLOps", "Spark", "Airflow", "Excel",
+    "Retrieval-augmented generation", "RAG", "LLM", "LLMs", "MCP", "Model Context Protocol",
+    "Agentic AI", "AI agents", "Tool calling", "Function calling", "Vector search", "Embeddings",
+    "OpenAI", "Evals", "MLOps", "Spark", "Airflow", "Excel",
     "Salesforce", "Tableau", "Power BI",
 )
 _PAY_HEADING = re.compile(r"\b(?:base salary|salary(?: range)?|base pay|pay range|compensation(?: range)?)\b", re.I)
@@ -112,6 +114,7 @@ _SOURCE_LABELS = {
     "manual": "Manual capture",
 }
 _STATUS_LABELS = {
+    "applied": "Already applied",
     "captured": "Captured · check availability", "closed": "Closed", "expired": "Expired",
     "archived": "Archived", "withdrawn": "Withdrawn", "imported": "Imported · check employer",
 }
@@ -259,12 +262,29 @@ def _pay(row):
     return ""
 
 
+def _company_scope(conn, tables, company):
+    if company is None:
+        return "", "", ()
+    key = vacancy_identity.company_key(company)
+    if hasattr(conn, "create_function"):
+        conn.create_function("vacancy_company", 1, vacancy_identity.company_key, deterministic=True)
+        return " WHERE vacancy_company(company)=?", " WHERE vacancy_company(e.company)=?", (key,)
+
+    # Remote libSQL cannot run a Python SQLite function. Compare the distinct
+    # names in Python so Unicode case folding and whitespace match local SQLite.
+    # Only matching employers' descriptions and private evidence cross the wire.
+    names = """SELECT company FROM jobs UNION SELECT company FROM market_catalog
+               UNION SELECT company FROM vacancy_source_history"""
+    if "private_opening_evidence" in tables:
+        names += " UNION SELECT company FROM private_opening_evidence"
+    aliases = [row[0] for row in conn.execute(names) if vacancy_identity.company_key(row[0]) == key]
+    predicate = " IN (SELECT value FROM json_each(?))"
+    return " WHERE company" + predicate, " WHERE e.company" + predicate, (json.dumps(aliases),)
+
+
 def _raw_rows(conn, company=None):
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    clause, args = "", ()
-    if company is not None:
-        conn.create_function("vacancy_company", 1, vacancy_identity.company_key, deterministic=True)
-        clause, args = " WHERE vacancy_company(company)=?", (vacancy_identity.company_key(company),)
+    clause, private_clause, args = _company_scope(conn, tables, company)
     history = defaultdict(list)
     for record in conn.execute("SELECT * FROM vacancy_source_history" + clause, args):
         item = dict(record)
@@ -301,7 +321,6 @@ def _raw_rows(conn, company=None):
         row["source_history"] = history[fp, vacancy_identity.company_key(row["company"])]
         yield row
     if "private_opening_evidence" in tables:
-        private_clause = " WHERE vacancy_company(e.company)=?" if company is not None else ""
         for row in conn.execute("""
             SELECT e.*, s.url, s.reviewed FROM private_opening_evidence e
             JOIN research_signals s ON s.id = e.signal_id
@@ -321,6 +340,15 @@ def _raw_rows(conn, company=None):
 
 def _rows(conn, company=None):
     return vacancy_identity.project(_raw_rows(conn, company))
+
+
+def _submitted(conn):
+    # The ledger may have a second, newer draft. A prior submission still stands.
+    return {_catalog_id(row[0]) for row in conn.execute("""
+        SELECT fingerprint FROM jobs WHERE status='applied'
+        UNION SELECT j.fingerprint FROM jobs j JOIN applications a ON a.job_id=j.id
+        WHERE a.applied_at IS NOT NULL OR a.outcome!='prepared'""")}
+
 
 
 def vacancy_alias_index(conn):
@@ -507,6 +535,7 @@ def catalog_jobs(
     with store.session() as conn:
         conn.execute("BEGIN")
         bookmarks = _saved_ids(conn)
+        submitted = _submitted(conn)
         for row in _rows(conn):
             if saved and bookmarks.isdisjoint(row["alias_ids"]):
                 continue
@@ -520,7 +549,9 @@ def catalog_jobs(
                 if not all(term in searchable for term in terms):
                     continue
             status = _status(row, timestamp)
-            if profile and status in _INACTIVE:
+            if status not in _INACTIVE and not submitted.isdisjoint(row["alias_ids"]):
+                status = "applied"
+            if profile and (status in _INACTIVE or status == "applied"):
                 continue
             key = _digest(row)
             personal = None
@@ -586,13 +617,15 @@ def _lookup(conn, job_id):
     return row
 
 
-def _single(row, bookmarks):
+def _single(row, bookmarks, submitted=frozenset()):
     now = datetime.now(timezone.utc)
     status = _status(row, now.timestamp())
+    if status not in _INACTIVE and not submitted.isdisjoint(row["alias_ids"]):
+        status = "applied"
     key = _digest(row)
     presentation = _cached(_PRESENTATIONS, key, lambda: _presentation(row))
     personal = None
-    if status in _INACTIVE:
+    if status in _INACTIVE or status == "applied":
         personal = False, 0, [_STATUS_LABELS[status]]
     else:
         try:
@@ -611,7 +644,8 @@ def catalog_job(job_id: str):
         conn.execute("BEGIN")
         row = _lookup(conn, job_id)
         saved = _saved_ids(conn)
-    return _single(row, saved)
+        submitted = _submitted(conn)
+    return _single(row, saved, submitted)
 
 
 @router.post("/api/catalog/jobs/{job_id}/bookmark")
@@ -625,4 +659,5 @@ def set_bookmark(job_id: str, change: Bookmark):
         else:
             conn.executemany("DELETE FROM catalog_bookmarks WHERE catalog_id=?",
                              ((key,) for key in row["alias_ids"]))
-    return _single(row, {job_id} if change.saved else set())
+        submitted = _submitted(conn)
+    return _single(row, {job_id} if change.saved else set(), submitted)

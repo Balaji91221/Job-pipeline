@@ -18,7 +18,7 @@ from itertools import islice
 from pathlib import Path
 
 from . import config, database
-from .discover.base import dedupe, employer_identity, from_employer, posting_url_alias
+from .discover.base import dedupe, employer_identity, from_employer, posting_url_alias, unstop_identity
 
 _HOSTED_SCHEMA_READY = set()
 _HOSTED_SCHEMA_LOCK = threading.Lock()
@@ -288,11 +288,37 @@ def _remember_posting_sources(conn, postings, stamp):
     """, observations())
 
 
+def _storage_fingerprint(conn, posting):
+    """Preserve old bookmarks, drafts and tracker links on an exact Unstop replay."""
+    key = posting.fingerprint
+    if not key.startswith("unstop:") or unstop_identity(posting.url) != key:
+        return key
+    # Pre-upgrade rows used a 20-character title/location hash. Never attach
+    # another listing to that history based only on a similar title or company.
+    matches = conn.execute(
+        """SELECT fingerprint FROM jobs WHERE fingerprint=? OR (
+           source='unstop' AND identity_url=? AND length(fingerprint)=20
+           AND fingerprint NOT LIKE '%:%') LIMIT 2""",
+        (key, posting_url_alias(posting.url)),
+    ).fetchall()
+    return matches[0][0] if len(matches) == 1 else key
+
+
 def save_market_catalog(conn, postings, *, personal_fingerprints) -> None:
     """Retain board results for browsing using only information from the scan."""
     stamp = now()
     postings = list(postings)
     _remember_posting_sources(conn, postings, stamp)
+
+    def records():
+        for p in dedupe(postings):
+            key = _storage_fingerprint(conn, p)
+            yield (key, p.source, p.company, p.title, p.location, p.url,
+                   "" if key in personal_fingerprints else p.description,
+                   p.description_is_summary, p.posted_at, p.first_published, p.source_expires_at,
+                   p.req_id, p.employment_type, p.workplace_type, p.annual_base_min,
+                   p.annual_base_currency, stamp, stamp)
+
     conn.executemany(
         """INSERT INTO market_catalog (
             fingerprint, source, company, title, location, url, description,
@@ -311,11 +337,7 @@ def save_market_catalog(conn, postings, *, personal_fingerprints) -> None:
             annual_base_min = excluded.annual_base_min,
             annual_base_currency = excluded.annual_base_currency,
             last_seen = excluded.last_seen""",
-        ((p.fingerprint, p.source, p.company, p.title, p.location, p.url,
-          "" if p.fingerprint in personal_fingerprints else p.description,
-          p.description_is_summary, p.posted_at, p.first_published, p.source_expires_at,
-          p.req_id, p.employment_type, p.workplace_type, p.annual_base_min,
-          p.annual_base_currency, stamp, stamp) for p in dedupe(postings)),
+        records(),
     )
 
 
@@ -328,7 +350,7 @@ def upsert_job(conn: sqlite3.Connection, job) -> tuple[int, bool]:
 
 def _upsert_job(conn, job):
     stamp = now()
-    fp = job.fingerprint
+    fp = _storage_fingerprint(conn, job)
     _remember_posting_sources(conn, (job,), stamp)
     alias = posting_url_alias(job.url)
     existing = conn.execute("SELECT * FROM jobs WHERE fingerprint=?", (fp,)).fetchone()

@@ -117,6 +117,76 @@ def test_requires_latest_approval_active_job_same_origin_and_owner(vacancy, monk
     assert preview(client, role).status_code == 409
 
 
+def test_changed_requirements_invalidate_approval_even_with_same_invitation(vacancy, monkeypatch):
+    client, role, version = vacancy
+    calls = []
+    monkeypatch.setattr(mail_digest, "send_to_mailbox", lambda *args: calls.append(args[-1]))
+    with store.session() as conn:
+        job_id = conn.execute("SELECT id FROM jobs WHERE fingerprint=?", (role.fingerprint,)).fetchone()[0]
+        store.set_eligibility(conn, job_id, "eligible", [])
+    original = preview(client, role).json()
+    role.description = "Build services in Go. 8 years of experience required. " + INVITE
+    with store.session() as conn:
+        store.save_discovered_job(conn, role)
+        assert store.get_job(conn, job_id)["eligibility"] is None
+    stale = preview(client, role)
+    assert stale.status_code == 409 and "changed" in stale.json()["detail"]
+    assert send(client, role, original).status_code == 409
+    with store.session() as conn:
+        assert not conn.execute("SELECT 1 FROM applications").fetchone()
+
+    revised = client.post("/api/resume/versions", headers=ORIGIN, json={
+        "job": role.fingerprint, "base_id": version, "master": MASTER, "jd": role.description,
+    }).json()
+    assert not revised["approved_at"] and revised["id"] != version
+    assert preview(client, role).status_code == 409
+    client.post(f"/api/resume/versions/{revised['id']}/approve", headers=ORIGIN,
+                json={"reviewed": True}).raise_for_status()
+    current = preview(client, role).json()
+    assert current["preview_id"] != original["preview_id"]
+    assert send(client, role, original).status_code == 409
+    assert not calls
+    assert send(client, role, current).json()["status"] == "accepted"
+    assert calls == ["hiring@example.test"]
+
+
+def test_observation_time_and_spacing_do_not_invalidate_preview(vacancy):
+    client, role, _ = vacancy
+    original = preview(client, role).json()
+    with store.session() as conn:
+        conn.execute("UPDATE jobs SET description=?, last_seen=?", (
+            "Build   services in Python.\n" + INVITE, "2026-12-10T00:00:00Z"))
+    assert preview(client, role).json() == original
+
+
+def test_location_change_requires_review_even_if_resume_and_jd_text_are_identical(vacancy):
+    client, role, version = vacancy
+    with store.session() as conn:
+        conn.execute("UPDATE jobs SET location='London'")
+    assert preview(client, role).status_code == 409
+    revised = client.post("/api/resume/versions", headers=ORIGIN, json={
+        "job": role.fingerprint, "base_id": version, "master": MASTER, "jd": "Build services in Python.",
+    }).json()
+    assert revised["id"] != version and not revised["approved_at"]
+    assert revised["source"]["location"] == "London"
+    client.post(f"/api/resume/versions/{revised['id']}/approve", headers=ORIGIN,
+                json={"reviewed": True}).raise_for_status()
+    assert preview(client, role).json()["version"] == revised["id"]
+
+
+def test_preview_must_be_refreshed_when_board_adds_requisition_number(vacancy, monkeypatch):
+    client, role, _ = vacancy
+    calls = []
+    monkeypatch.setattr(mail_digest, "send_to_mailbox", lambda *args: calls.append(args[-1]))
+    original = preview(client, role).json()
+    with store.session() as conn:
+        role.req_id = "REF-43"
+        store.upsert_job(conn, role)
+    assert preview(client, role).json()["preview_id"] != original["preview_id"]
+    assert send(client, role, original).status_code == 409
+    assert not calls
+
+
 def test_uncertain_attempt_cannot_duplicate_and_can_reconcile_evidence(vacancy, monkeypatch):
     client, role, _ = vacancy
     packet = preview(client, role).json()
@@ -138,6 +208,10 @@ def test_uncertain_attempt_cannot_duplicate_and_can_reconcile_evidence(vacancy, 
         with tracker.session(write=True) as conn:
             with pytest.raises(ValueError, match="awaiting delivery"):
                 tracker.record_sent(conn, pending["app"], at="2025-12-01T12:00:00Z", channel="email_application", source="none")
+            job_id = conn.execute("SELECT id FROM jobs WHERE fingerprint=?", (role.fingerprint,)).fetchone()[0]
+            second = store.record_application(conn, job_id=job_id, company=role.company, role=role.title)
+            with pytest.raises(ValueError, match="awaiting delivery"):
+                tracker.record_sent(conn, second, at="2025-12-01T12:00:00Z", channel="careers_page", source="none")
         release.set()
         receipt = first.result().json()
     assert receipt["status"] == "uncertain"
@@ -182,6 +256,25 @@ def test_external_tracker_change_during_send_keeps_both_receipts(vacancy, monkey
         assert (item["outcome"], item["channel"], item["applied_at"]) == ("interview", "referral", "2025-05-15T09:00:00Z")
         assert conn.execute("SELECT sha FROM tracker_files").fetchone()[0] == packet["sha"]
         assert conn.execute("SELECT count(*) FROM application_email_receipts").fetchone()[0] == 1
+
+
+def test_separate_legacy_submission_during_smtp_preserves_provider_receipt(vacancy, monkeypatch):
+    client, role, _ = vacancy
+    packet = preview(client, role).json()
+
+    def legacy_writer(*args):
+        with store.session() as conn:
+            job_id = conn.execute("SELECT id FROM jobs WHERE fingerprint=?", (role.fingerprint,)).fetchone()[0]
+            store.record_application(conn, job_id=job_id, company=role.company, role=role.title,
+                                     outcome="applied", applied_at="2025-05-15T09:00:00Z")
+
+    monkeypatch.setattr(mail_digest, "send_to_mailbox", legacy_writer)
+    receipt = send(client, role, packet).json()
+    assert receipt["status"] == "accepted_review"
+    assert send(client, role, packet).json() == receipt
+    with tracker.session() as conn:
+        assert tracker.dashboard(conn)["counts"]["sent"] == 1
+        assert not tracker.row(conn, receipt["app"])["applied_at"]
 
 
 def test_failed_message_build_never_claims_a_delivery(vacancy, monkeypatch):

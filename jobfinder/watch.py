@@ -82,7 +82,7 @@ def _get(url):
     return response.json()
 
 
-def snapshot(board, get=_get, sleep=time.sleep):
+def snapshot(board, get=_get, sleep=time.sleep, *, capture=None):
     kind, token = board.split(":")
     if kind == "lever":
         # Explicit pagination: an abbreviated first page must not close jobs on
@@ -105,6 +105,8 @@ def snapshot(board, get=_get, sleep=time.sleep):
             raise WatchError("board exceeds the watch pagination limit")
     else:
         url = {"greenhouse": ats_boards.GREENHOUSE_URL, "ashby": ats_boards.ASHBY_URL}[kind]
+        if capture is not None and kind == "greenhouse":
+            url += "?content=true"
         payload = get(url.format(token=token))
         if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
             raise WatchError("unrecognized board response")
@@ -140,6 +142,8 @@ def snapshot(board, get=_get, sleep=time.sleep):
         )
         if ident in out:
             raise WatchError("duplicate ID in board snapshot")
+        if capture is not None:
+            capture[ident] = row
         out[ident] = (title, loc, url, _time(pub), _time(deadline))
     return out
 
@@ -168,7 +172,20 @@ def _init(db):
     """)
 
 
-def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evidence):
+def priority_order(rows, prefer_india):
+    if not prefer_india:
+        return rows
+
+    def rank(row):
+        area = market.market_area(row["location"], distinguish_worldwide=True)
+        tier = 0 if area in ("india", "remote_india") else 1 if area == "remote_worldwide" else 2
+        return tier, row["first_seen"], row["ident"]
+
+    return sorted(rows, key=rank)
+
+
+def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evidence,
+          *, prefer_india=False, include_delayed=False):
     preferences, _ = search_settings(search_preferences_path())
     platform = board.partition(":")[0]
     # Persist the claim before I/O, so overlapping scheduler invocations skip.
@@ -205,32 +222,46 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
     baseline = previous is None or now - previous > max(DAY, 2 * interval)
     with db:
         db.execute("UPDATE priority_posts SET live=0 WHERE board=?", (board,))
+        pending = {r["ident"]: r for r in db.execute("""
+            SELECT ident,title,first_seen,published,state FROM priority_posts
+            WHERE board=? AND state IN ('ready','undated','non_target')""", (board,))}
         for ident, (title, loc, url, pub, end) in rows.items():
             live = int(end is None or end > now)
-            state = (
-                "baseline"
-                if baseline
-                else (
-                    "held"
-                    if not _target(title, preferences) or not live
-                    else "undated"
-                    if pub is None
-                    else "ready"
-                    if max(previous, now - DAY) <= pub <= now
-                    else "backfill"
-                )
-            )
+            prior = pending.get(ident)
+            # Already validated publication times survive later polls while the
+            # item is queued. A corrected time must qualify on its own merits.
+            floor = now - DAY
+            if not include_delayed:
+                if prior is None:
+                    floor = max(floor, previous or 0)
+                elif prior["published"] != pub or prior["state"] == "undated":
+                    floor = max(floor, prior["first_seen"] - interval)
+            if baseline:
+                state = "baseline"
+            elif not live:
+                state = "held"
+            elif pub is not None and not floor <= pub <= now:
+                state = "backfill"
+            elif prior and prior["state"] == "non_target" and prior["title"] == title:
+                state = "non_target"
+            elif not _target(title, preferences):
+                state = "non_target"
+            else:
+                state = "undated" if pub is None else "ready"
             db.execute(
                 """INSERT INTO priority_posts VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(board,ident) DO UPDATE SET title=excluded.title,
                 location=excluded.location,url=excluded.url,deadline=excluded.deadline,
-                published=excluded.published,live=excluded.live""",
+                published=excluded.published,live=excluded.live,
+                state=CASE
+                    WHEN priority_posts.state IN ('ready','undated','non_target') THEN excluded.state
+                    ELSE priority_posts.state END""",
                 (board, ident, title, loc, url, now, pub, end, live, state),
             )
         # A disappeared or expired ID cannot return as a fresh alert later.
         db.execute(
             """UPDATE priority_posts SET state='held' WHERE board=? AND
-            state IN ('ready','undated') AND (live=0 OR first_seen<?)""",
+            state IN ('ready','undated','non_target') AND (live=0 OR first_seen<?)""",
             (board, now - DAY),
         )
         db.execute("UPDATE priority_boards SET last_ok=? WHERE board=?", (now, board))
@@ -243,13 +274,7 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
         (board,),
     ).fetchall()
     sent = 0
-    for row in candidates:
-        if not _target(row["title"], preferences):
-            # This can be a pending observation saved before a title correction.
-            with db:
-                db.execute("UPDATE priority_posts SET state='held' WHERE board=? AND ident=?",
-                           (board, row["ident"]))
-            continue
+    for row in priority_order(candidates, prefer_india):
         labels = market.segment(
             {**dict(row), "source": board, "company": company}, evidence=evidence
         )
@@ -309,6 +334,12 @@ def main(argv=None):
     p.add_argument("--list", action="store_true", help="show available registered boards")
     p.add_argument("--db", type=Path, default=STATE)
     p.add_argument("--interval-minutes", type=int, default=1440)
+    p.add_argument("--prepare", action="store_true",
+                   help="save priority jobs and make local drafts from private/priority-master.txt")
+    p.add_argument("--prefer-india", action="store_true", help="serve India matches first")
+    p.add_argument("--include-delayed", action="store_true",
+                   help="include first appearances published in the last day before the prior poll")
+    p.add_argument("--loop", action="store_true", help="stay running and check when due")
     p.add_argument("--send", action="store_true", help="send to the configured Telegram chat")
     p.add_argument(
         "--include-undated",
@@ -338,8 +369,15 @@ def main(argv=None):
         p.error("--send and --dry-run cannot be combined")
     if args.send and not notify.configured(config):
         p.error("set the owner Telegram bot and chat in local .env before using --send")
+    if args.prepare and (args.dry_run or config.hosted()):
+        p.error("--prepare requires local mode without --dry-run")
+    if ident and (args.loop or args.prepare):
+        p.error("resolve one delivery separately from watching or preparing jobs")
+    if args.prepare:
+        from . import priority_prepare
+        if not priority_prepare.MASTER.is_file():
+            print("No private/priority-master.txt. Matches will be saved without new drafts.")
     database.prepare_parent(args.db)
-    rc = 0
     evidence = market.load_evidence()
     with closing(database.connect(args.db, namespace="watch")) as db:
         db.row_factory = sqlite3.Row
@@ -351,29 +389,50 @@ def main(argv=None):
             except WatchError as exc:
                 print(exc)
                 return 1
-        for i, board in enumerate(selected):
-            if i:
-                time.sleep(0.3)
+        while True:
+            rc = 0
+            for i, board in enumerate(selected):
+                if i:
+                    time.sleep(0.3)
+                now = int(time.time())
+                raw = {} if args.prepare else None
+
+                def fetch(key):
+                    return snapshot(key, capture=raw) if raw is not None else snapshot(key)
+
+                try:
+                    lines = _scan(db, board, registry[board], now, args.interval_minutes * 60,
+                                  fetch, args.send, args.include_undated, notify.send, evidence,
+                                  prefer_india=args.prefer_india, include_delayed=args.include_delayed)
+                    print("\n".join(lines), flush=True)
+                except WatchError as exc:
+                    rc = 1
+                    print(exc, flush=True)
+                # Only a validated snapshot updates last_ok. An uncertain Telegram
+                # receipt must not suppress preparation, or cause an automatic resend.
+                if raw and db.execute("SELECT 1 FROM priority_boards WHERE board=? AND last_ok=?",
+                                      (board, now)).fetchone():
+                    try:
+                        results = priority_prepare.capture(db, board, registry[board], raw, now,
+                                                           args.include_undated, MAX_SEND,
+                                                           args.prefer_india)
+                        for message in results:
+                            print(message, flush=True)
+                    except Exception as exc:
+                        rc = 1
+                        print(f"{board} preparation failed ({type(exc).__name__}). "
+                              "Check the private master and saved jobs. Live items retry on the next poll.",
+                              flush=True)
+            if not args.loop:
+                break
+            reservations = dict(db.execute("SELECT board,next_poll FROM priority_boards"))
+            cooldowns = dict(db.execute("SELECT platform,until_at FROM priority_limits"))
+            due = min(max(reservations.get(key, 0), cooldowns.get(key.partition(":")[0], 0))
+                      for key in selected)
             try:
-                print(
-                    "\n".join(
-                        _scan(
-                            db,
-                            board,
-                            registry[board],
-                            int(time.time()),
-                            args.interval_minutes * 60,
-                            snapshot,
-                            args.send,
-                            args.include_undated,
-                            notify.send,
-                            evidence,
-                        )
-                    )
-                )
-            except WatchError as exc:
-                rc = 1
-                print(exc)
+                time.sleep(max(1, due - time.time() + 1))
+            except KeyboardInterrupt:
+                break
     return rc
 
 

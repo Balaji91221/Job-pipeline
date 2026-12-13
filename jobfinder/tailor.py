@@ -112,11 +112,18 @@ def extract_metadata(jd: str, company: str, role: str,
     )
     data = llm.extract_json(raw)
 
-    keywords = [str(k).strip() for k in (data.get("keywords") or [])
-                if str(k).strip()]
+    raw_terms = data.get("keywords", [])
+    if (not isinstance(raw_terms, list) or len(raw_terms) > 100
+            or any(not isinstance(v, str) or len(v) > 150 for v in raw_terms)
+            or any(not isinstance(data.get(key, ""), str)
+                   for key in ("subject", "changes_summary"))):
+        raise TailorAborted("The model returned invalid résumé metadata. Check the model or try again.")
+    keywords = list(dict.fromkeys(k.strip() for k in raw_terms if k.strip()))
     if not keywords:
         keywords = _fallback_keywords(jd)
-        data["keyword_source"] = "regex fallback (model returned none)"
+        source = "regex fallback (model returned none)"
+    else:
+        source = "model"
 
     subject = str(data.get("subject") or "").strip()
     if not subject:
@@ -126,7 +133,7 @@ def extract_metadata(jd: str, company: str, role: str,
         "keywords": keywords,
         "subject": subject,
         "changes_summary": str(data.get("changes_summary") or "").strip(),
-        "keyword_source": data.get("keyword_source", "model"),
+        "keyword_source": source,
     }
 
 
@@ -161,10 +168,7 @@ def tailor_latex(master_tex: str, jd: str, company: str, role: str,
         if r"\begin{document}" not in tailored:
             # Not a truncation — the model returned prose, a refusal, or the
             # wrong format entirely. Retrying with more tokens will not help.
-            raise TailorAborted(
-                "Call 2 did not return a LaTeX document. First 300 chars:\n"
-                f"{tailored[:300]}"
-            )
+            raise TailorAborted("Call 2 did not return a LaTeX document. Review the model and input format.")
 
         if r"\end{document}" in tailored:
             break
@@ -176,8 +180,7 @@ def tailor_latex(master_tex: str, jd: str, company: str, role: str,
         raise TailorAborted(
             f"Call 2 was truncated on every one of {config.TAILOR_ATTEMPTS} "
             f"attempts — the response never reached \\end{{document}} "
-            f"(last was {len(tailored)} chars, ending "
-            f"{tailored[-60:].strip()!r}).\n"
+            f"(last response was {len(tailored)} characters).\n"
             "The provider is cutting the response short. Try a shorter job "
             "description, or --provider anthropic."
         )
@@ -252,17 +255,22 @@ def _run(
         if not quiet:
             report.step(index, total, message)
 
+    def account(records):
+        for usage in records:
+            result.input_tokens += usage.input_tokens
+            result.output_tokens += usage.output_tokens
+        return records[-1].model if records else spec["model"]
+
     master_tex = profile.master_tex
 
     # ── 1. metadata ──────────────────────────────────────────────────────────
     say(1, "Extracting ATS keywords and subject line...")
-    meta = extract_metadata(jd, company, role, provider=provider_name)
+    with llm.capture_usage() as usage:
+        meta = extract_metadata(jd, company, role, provider=provider_name)
+    meta["metadata_model"] = account(usage)
     result.keywords = meta["keywords"]
     result.subject = meta["subject"]
     result.changes_summary = meta["changes_summary"]
-    if llm.last_usage:
-        result.input_tokens += llm.last_usage.input_tokens
-        result.output_tokens += llm.last_usage.output_tokens
     if not quiet:
         report.ok(f"{len(result.keywords)} keywords ({meta['keyword_source']})")
 
@@ -280,12 +288,14 @@ def _run(
             report.warn(f"response truncated at {got} chars on attempt "
                         f"{attempt}; retrying with max_tokens={budget}")
 
-    tailored = tailor_latex(master_tex, jd, company, role,
-                            keywords=result.keywords, provider=provider_name,
-                            on_retry=note_retry)
-    if llm.last_usage:
-        result.input_tokens += llm.last_usage.input_tokens
-        result.output_tokens += llm.last_usage.output_tokens
+    def generate(**options):
+        with llm.capture_usage() as usage:
+            text = tailor_latex(master_tex, jd, company, role, keywords=result.keywords,
+                                provider=provider_name, **options)
+        return text, account(usage)
+
+    # The application ledger names the model that produced the selected text.
+    tailored, result.model = generate(on_retry=note_retry)
     if not quiet:
         report.ok(f"{len(tailored)} chars of LaTeX returned")
 
@@ -380,9 +390,7 @@ def _run(
         from pypdf.errors import PdfReadError
 
         try:
-            shorter = tailor_latex(
-                master_tex, jd, company, role, keywords=result.keywords,
-                provider=provider_name,
+            shorter, shorter_model = generate(
                 shorten_note=(
                     f"Your previous attempt compiled to {overflow} pages. This "
                     f"resume must be exactly {expected} page(s). Cut roughly "
@@ -414,6 +422,7 @@ def _run(
                         _artifact_sink(retry_pdf)
                     result.tex_path = str(retry_tex_path)
                     result.meta_path = str(retry_meta_path)
+                    result.model = shorter_model
                     result.tailored_tex = retry_tex
                     result.pdf_path = retry_pdf
                     result.guard_results = checks

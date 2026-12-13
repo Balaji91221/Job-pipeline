@@ -1,7 +1,6 @@
 """Public ATS board endpoints: Greenhouse, Lever, Ashby.
 
-These are documented, unauthenticated, JSON, and intended for public
-consumption — no login, no scraping, no ToS problem, no ban risk.
+These are public JSON interfaces. Respect each source's terms and rate limits.
 
 JPMorgan, Goldman Sachs, Visa and Apple are covered by separate adapters.
 """
@@ -40,12 +39,43 @@ def _jobs(payload, board: str, key: str | None = None) -> list[dict]:
     return payload
 
 
-def _clean(raw: str | None) -> str:
-    if not raw:
-        return ""
-    # Greenhouse returns HTML-escaped HTML; Lever returns HTML.
-    text = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-    return html_to_text(text)
+def _description(*parts: str | None) -> tuple[str, bool]:
+    """Preserve section boundaries. Incomplete descriptions require review."""
+    limit = 12_000
+    sections = []
+    length = 0
+    incomplete = False
+    for raw in parts:
+        if raw is None:
+            continue
+        if not isinstance(raw, str):
+            incomplete = True
+            continue
+        # Greenhouse returns HTML-escaped HTML, Lever returns HTML.
+        text = raw.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        section = html_to_text(text, limit=limit + 1)
+        if section:
+            length += len(section) + (2 if sections else 0)
+            sections.append(section)
+            if length > limit:
+                incomplete = True
+                break
+    return "\n\n".join(sections)[:limit], incomplete
+
+
+def _lever_description(job: dict) -> tuple[str, bool]:
+    """Lever supplies the introduction, named lists and closing text separately."""
+    parts = [job.get("descriptionPlain") or job.get("description")]
+    sections = job.get("lists")
+    malformed = sections is not None and not isinstance(sections, list)
+    for section in sections if isinstance(sections, list) else ():
+        if not isinstance(section, dict) or not isinstance(section.get("content"), str):
+            malformed = True
+            continue
+        parts.extend((section.get("text"), section["content"]))
+    parts.append(job.get("additionalPlain") or job.get("additional"))
+    description, incomplete = _description(*parts)
+    return description, malformed or incomplete
 
 
 def _iso_day(value):
@@ -101,6 +131,7 @@ def greenhouse(token: str, company: str | None = None,
     out: list[JobPosting] = []
     for job in _jobs(payload, "Greenhouse", "jobs"):
         location = (job.get("location") or {}).get("name", "")
+        description, incomplete = _description(job.get("content"))
         out.append(JobPosting(
             source=f"greenhouse:{token}",
             board_posting_id=str(job.get("id") or ""),
@@ -108,7 +139,7 @@ def greenhouse(token: str, company: str | None = None,
             title=job.get("title", ""),
             location=location,
             url=job.get("absolute_url", ""),
-            description=_clean(job.get("content")),
+            description=description, description_is_summary=incomplete,
             posted_at=(job.get("updated_at") or "")[:10],
             first_published=_iso_day(job.get("first_published")),
         ))
@@ -120,6 +151,7 @@ def lever(token: str, company: str | None = None, *, get_json=None) -> list[JobP
     out: list[JobPosting] = []
     for job in _jobs(payload, "Lever"):
         categories = job.get("categories") or {}
+        description, incomplete = _lever_description(job)
         out.append(JobPosting(
             source=f"lever:{token}",
             board_posting_id=str(job.get("id") or ""),
@@ -129,8 +161,7 @@ def lever(token: str, company: str | None = None, *, get_json=None) -> list[JobP
             employment_type=categories.get("commitment") or "",
             workplace_type=job.get("workplaceType") or "",
             url=job.get("hostedUrl", ""),
-            description=_clean(job.get("descriptionPlain")
-                               or job.get("description")),
+            description=description, description_is_summary=incomplete,
         ))
     return out
 
@@ -144,6 +175,7 @@ def ashby(token: str, company: str | None = None, *, get_json=None) -> list[JobP
         low, currency = _annual_floor(job.get("compensation"))
         loc = job.get("location") or ""
         workplace = job.get("workplaceType")
+        description, incomplete = _description(job.get("descriptionPlain") or job.get("descriptionHtml"))
         out.append(JobPosting(
             source=f"ashby:{token}",
             board_posting_id=str(job.get("id") or ""),
@@ -154,8 +186,7 @@ def ashby(token: str, company: str | None = None, *, get_json=None) -> list[JobP
             workplace_type=workplace if workplace in ("Remote", "Hybrid", "OnSite") else "",
             annual_base_min=low, annual_base_currency=currency,
             url=job.get("jobUrl", ""),
-            description=_clean(job.get("descriptionPlain")
-                               or job.get("descriptionHtml")),
+            description=description, description_is_summary=incomplete,
             posted_at=(job.get("publishedAt") or "")[:10],
         ))
     return out

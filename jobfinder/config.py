@@ -121,16 +121,8 @@ DEFAULT_MAX_TOKENS = 8192
 # Tailoring rewrites bullets while leaving every LaTeX command untouched. That
 # is where model quality actually shows, so it uses the provider's default.
 #
-# Eligibility classification returns ONE token from a closed six-member enum.
-# Nothing about that needs a frontier model, and on ICA `claude-haiku-4-5` sits
-# at cost tier 0x against `claude-sonnet-5` at 1.5x — which matters because the
-# ICA budget is 1000 credits/user/week. Volume is small by design (the
-# classifier only runs when the regex finds no years, and only for candidates
-# that already cleared title proximity and location — ~83 of 7,379 on the live
-# database), but 0x makes it free outright.
-#
-# Empty means "use the provider's default model", so a provider without a cheap
-# tier degrades to one model rather than erroring.
+# A separate model may classify an ambiguous requirement. Availability,
+# account permissions and billing depend on the chosen provider.
 CLASSIFY_MODEL = env("JF_CLASSIFY_MODEL", "claude-haiku-4-5")
 CLASSIFY_MAX_TOKENS = 16          # one enum token; anything longer is a refusal
 
@@ -245,7 +237,7 @@ ICA_AUTH_BODY_FIELD = env("ICA_AUTH_BODY_FIELD", "")
 # (clean output, zero reasoning tokens); the former is kept because it fits the
 # OpenAI-style body this gateway uses. Set to "low"/"medium"/"high" to allow
 # reasoning, or "" to omit the field entirely (back to the gateway default).
-ICA_REASONING_EFFORT = env("ICA_REASONING_EFFORT", "minimal")
+ICA_REASONING_EFFORT = os.environ.get("ICA_REASONING_EFFORT", "minimal").strip()
 ICA_TIMEOUT = 300
 # Listing endpoints are slow on this gateway — /agents and /chat-models/models
 # both exceeded 30s during testing, while /chat-models returned in time.

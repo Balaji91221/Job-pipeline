@@ -121,6 +121,21 @@ def inactive(row, now):
     )
 
 
+def require_current_job(job, job_id):
+    if job is None:
+        raise ValueError(f"no job with id {job_id}")
+    now = datetime.now(timezone.utc)
+    if inactive(job, now):
+        raise ValueError("This saved posting is closed or past its stated deadline.")
+    facts = freshness(first=job["first_seen"], last=job["last_seen"], published=None,
+                      today=now.astimezone(ZONE).date())
+    if facts["observation_status"] in {"stale", "unknown"}:
+        raise ValueError(
+            "The saved posting needs a fresh check. Open it on the employer site "
+            "and paste the current job description."
+        )
+
+
 def role_alignment(job, profile):
     return eligibility.matches_target_title(job.title, profile)
 

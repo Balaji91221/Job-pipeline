@@ -180,7 +180,7 @@ def _record_prepared(conn, row, now):
     ))
     conn.execute("""INSERT INTO autofill_prepared VALUES (?, ?)
         ON CONFLICT(catalog_id) DO UPDATE SET prepared_at=excluded.prepared_at
-    """, (row["catalog_id"], now.isoformat(timespec="seconds")))
+    """, (row["catalog_id"], now.isoformat(timespec="microseconds")))
 
 
 def prepared_receipt(conn, catalog_job_id):

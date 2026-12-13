@@ -81,7 +81,7 @@ def stub_llm(monkeypatch, master_tex):
         calls.append({"kind": "metadata" if is_metadata else "tailor",
                       "system": system_prompt, "user": user_prompt,
                       "max_tokens": max_tokens})
-        llm.last_usage = llm.Usage("stub", "stub", 1000, 500)
+        llm.record_usage(llm.Usage("stub", "stub", 1000, 500))
         if is_metadata:
             return json.dumps(state["metadata"])
         return state["tailored"]
@@ -417,6 +417,16 @@ class TestNoEngineAvailable:
 
 # ── Call 1 robustness ────────────────────────────────────────────────────────
 class TestMetadataFallbacks:
+    @pytest.mark.parametrize("invalid", [
+        {"keywords": "Python"}, {"keywords": ["Java", {}]}, {"subject": []}, {"changes_summary": 3},
+    ])
+    def test_bad_metadata_stops_before_resume_leaves_machine(self, stub_llm, invalid):
+        stub_llm["state"]["metadata"] = invalid
+        with pytest.raises(tailor.TailorAborted, match="invalid résumé metadata"):
+            tailor.extract_metadata(JD, "Example", "Software Engineer")
+        assert len(stub_llm["calls"]) == 1
+
+
     def test_empty_keyword_list_falls_back_to_the_jd(self, profile, stub_llm,
                                                      stub_compiler, tmp_path):
         """A PDF with an empty Keywords field defeats the whole exercise."""
@@ -497,7 +507,7 @@ class TestTruncationRetry:
             tailor.tailor_latex(master_tex, JD, "Amazon", "SDE")
         message = str(excinfo.value)
         assert "truncated" in message
-        assert "cross-funct" in message, "should show where it stopped"
+        assert "cross-funct" not in message, "model text must stay out of diagnostics"
 
     def test_budget_is_capped(self, monkeypatch, master_tex):
         budgets = []
@@ -525,6 +535,7 @@ class TestTruncationRetry:
             tailor.tailor_latex(master_tex, JD, "Amazon", "SDE")
         assert len(calls) == 1, "must not burn retries on a refusal"
         assert "did not return a LaTeX document" in str(excinfo.value)
+        assert "I'm sorry" not in str(excinfo.value)
 
 
 class TestPromptContract:

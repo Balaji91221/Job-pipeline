@@ -77,12 +77,14 @@ def test_find_waits_for_completed_scan_and_persists_receipt(hosted_client, monke
 
     def scan():
         observed.append("completed")
-        return {"state": "done", "found": 5, "unique": 4, "new": 3, "notes": []}
+        return {"state": "done", "scan_state": "ok", "run_id": 10, "successful": 3,
+                "failures": 0, "found": 5, "unique": 4, "new": 3, "notes": []}
 
     monkeypatch.setattr(hosted_collection, "run_scan", scan)
     response = hosted_client.post("/api/find", headers={"Origin": "https://roletrail.test"})
     assert response.status_code == 200
     assert response.json()["completed"] is True
+    assert response.json()["scan_state"] == "ok"
     assert observed == ["completed"]
     web._TASKS.clear()
     with TestClient(web.app, base_url="https://roletrail.test") as second:
@@ -103,11 +105,61 @@ def test_failed_scan_is_not_reported_as_completed(hosted_client, monkeypatch):
     assert "credential" not in receipt["error"]
 
 
+@pytest.mark.parametrize("method,path", [("POST", "/api/find"), ("GET", "/api/cron/collect")])
+@pytest.mark.parametrize("state,status", [
+    ("failed", 503), ("interrupted", 503), ("busy", 409), ("partial", 200),
+])
+def test_hosted_http_reflects_returned_scan_receipt(hosted_client, monkeypatch, method, path, state, status):
+    from jobfinder import hosted_collection, profile
+
+    # Exercise the real result mapping, including failures that never throw
+    # from run_scan. Empty healthy boards need no additional job fixtures.
+    now = [1000]
+    if state == "busy":
+        hosted_collection._reserve(lambda: now[0])
+
+    def board(url, **kwargs):
+        if state == "interrupted":
+            now[0] += hosted_collection.LEASE_SECONDS + 1
+        if state == "failed" or (state == "partial" and "hackerrank" in url):
+            raise TimeoutError("private fixture diagnostic")
+        return {"jobs": []}
+
+    original = hosted_collection.run_scan
+    monkeypatch.setattr(hosted_collection, "_bounded_json", board)
+    monkeypatch.setattr(hosted_collection, "run_scan",
+                        lambda: original(profile.Profile(), clock=lambda: now[0]))
+    headers = {"Authorization": "Bearer " + config.env("CRON_SECRET")} if method == "GET" else {}
+    response = hosted_client.request(method, path, headers=headers)
+    assert response.status_code == status
+    summary = response.json()
+    receipt = hosted_client.get("/api/task/find").json()
+    assert summary["run_id"] == receipt["run_id"]
+    assert summary["scan_state"] == receipt["scan_state"] == state
+    assert summary["completed"] == (state == "partial")
+    assert summary["started"] == (state != "busy")
+    assert "private fixture" not in response.text and "sources" not in summary
+    if state == "partial":
+        assert summary["successful"] == 2 and summary["failures"] == 1
+    else:
+        assert summary["error"] and receipt["state"] == "error"
+
+
+def test_duplicate_find_preserves_running_receipt(hosted_client):
+    assert hosted_tasks.claim("find")
+    response = hosted_client.post("/api/find")
+    assert response.status_code == 409
+    assert response.json()["scan_state"] == "busy"
+    assert hosted_tasks.read("find")["state"] == "running"
+
+
 def test_cron_requires_its_own_secret(hosted_client, monkeypatch):
     from jobfinder import hosted_collection
 
     called = []
-    monkeypatch.setattr(hosted_collection, "run_scan", lambda: called.append(True) or {"state": "done"})
+    monkeypatch.setattr(hosted_collection, "run_scan", lambda: called.append(True) or {
+        "state": "done", "scan_state": "ok", "run_id": 1, "successful": 3, "failures": 0, "new": 0,
+    })
     assert hosted_client.get("/api/cron/collect").status_code == 401
     assert hosted_client.get("/api/cron/collect", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert called == []

@@ -156,6 +156,58 @@ def test_hosted_collection_uses_primary_without_local_file_probe(hosted_db):
     assert database.exists(hosted_db)
 
 
+def test_hosted_employer_scope_preserves_unicode_aliases_and_private_imports(hosted_db):
+    from jobfinder import catalog, private_pack
+    from jobfinder.discover.base import JobPosting
+
+    direct = JobPosting("greenhouse:fixture", "Straße   Ltd.", "Backend Engineer", "India",
+                        "https://job-boards.greenhouse.io/fixture/jobs/42", board_posting_id="42")
+    other = JobPosting("greenhouse:other", "Strasse Ltd", "Data Analyst", "India",
+                       "https://job-boards.greenhouse.io/other/jobs/43", board_posting_id="43")
+    with store.session() as conn:
+        store.upsert_job(conn, direct)
+        store.save_market_catalog(conn, [direct, other], personal_fingerprints={direct.fingerprint})
+        private_pack.opening_rows(conn, [(2, {
+            "company": "STRASSE LTD.", "official_url": "https://example.com/careers/44",
+            "title": "AI Engineer", "posting_id": "44", "source_seen_at": "2026-01-05",
+        })])
+        rows = list(catalog._rows(conn, " Strasse Ltd. "))
+        assert {row["title"] for row in rows} == {"Backend Engineer", "AI Engineer"}
+        for row in rows:
+            assert catalog._lookup(conn, row["catalog_id"])["title"] == row["title"]
+        assert not list(catalog._rows(conn, "Different employer"))
+
+
+def test_hosted_job_can_open_bookmark_prepare_and_review(hosted_db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from jobfinder import hosted_collection, web
+
+    origin = "https://roletrail.test"
+    for key, value in {"VERCEL": "1", "JF_AUTH_MODE": "vercel", "JF_VERCEL_PROTECTION": "all",
+                       "JF_ALLOWED_ORIGINS": origin}.items():
+        monkeypatch.setenv(key, value)
+
+    def board(url, **kwargs):
+        if "hackerrank" not in url:
+            return {"jobs": []}
+        return {"jobs": [{"id": "42", "title": "Backend Engineer", "location": {"name": "India"},
+                          "absolute_url": "https://job-boards.greenhouse.io/hackerrank/jobs/42",
+                          "content": "<p>Build Python APIs.</p>"}]}
+
+    monkeypatch.setattr(hosted_collection, "_bounded_json", board)
+    with TestClient(web.app, base_url=origin) as client:
+        assert client.post("/api/find").json()["new"] == 1
+        job = client.get("/api/catalog/jobs?view=all").json()["jobs"][0]["id"]
+        path = f"/api/catalog/jobs/{job}"
+        assert client.get(path).json()["job"]["title"] == "Backend Engineer"
+        assert client.post(path + "/bookmark", json={"saved": True}).json()["job"]["saved"]
+        assert client.get("/resume", params={"job": job}).status_code == 200
+        draft = client.post("/api/resume/versions", headers={"Origin": origin, "X-RoleTrail": "local"},
+                            json={"job": job, "master": "Fixture\n- Built Python services.", "jd": "Python"})
+        assert draft.status_code == 200 and draft.json()["approved_at"] is None
+        assert client.get("/api/agent/team", params={"job": job}).status_code == 200
+
+
 def test_scheduled_boards_use_bounded_hosted_collector(monkeypatch):
     from jobfinder import hosted_collection, workbench
     monkeypatch.setenv("JF_HOSTED", "1")

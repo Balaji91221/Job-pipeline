@@ -18,7 +18,7 @@
   <div class="columns">
     <section class="panel profile" aria-labelledby="profile-heading">
       <h2 id="profile-heading">Contact profile</h2>
-      <p class="muted" id="profile-note">Enter only the optional details you want to reuse. RoleTrail saves them on this computer. Clear a field and save to remove it.</p>
+      <p class="muted" id="profile-note">Enter only the optional details you want to reuse. RoleTrail saves them <!-- STORAGE -->. Clear a field and save to remove it.</p>
       <form id="profile-form" method="post" autocomplete="off" aria-describedby="profile-note">
         <fieldset id="profile-fields" disabled>
           <legend class="sr-only">Contact fields</legend>
@@ -41,9 +41,11 @@
     <section class="panel review" aria-labelledby="review-heading">
       <h2 id="review-heading">Review and fill</h2>
       <div id="review-steps">
-        <p class="muted">Eligible jobs show a <strong>Prepare autofill</strong> action. Review the specific job before preparing contact fields for the browser extension.</p>
+        <p class="muted">Choose a job to review its application options and copy saved contact details.</p>
         <a href="/jobs?view=all">Browse all jobs</a>
       </div>
+      <p id="manual-review" class="muted" hidden>Open the original posting and use Copy beside each saved field to complete the form manually.</p>
+      <!-- EXTENSION START -->
       <div id="job-review" hidden>
         <p class="muted">Prepare your saved details for this posting, then use the extension to review the fields it can fill.</p>
         <button id="prepare" type="button" class="action primary" disabled>Prepare autofill</button>
@@ -59,8 +61,6 @@
           </ol>
         </div>
       </div>
-      <p id="manual-review" class="muted" hidden>Open the original posting and use Copy beside each saved field to complete the form manually.</p>
-      <p class="boundary">Attach your résumé, answer questions, and submit on the employer’s site yourself.</p>
       <details id="install">
         <summary>Install the Chrome or Edge extension</summary>
         <ol>
@@ -69,6 +69,8 @@
           <li>Pin the RoleTrail extension so it’s easy to open on both tabs.</li>
         </ol>
       </details>
+      <!-- EXTENSION END -->
+      <p class="boundary">Attach your résumé, answer questions, and submit on the employer’s site yourself.</p>
     </section>
   </div>
   <noscript><p class="feedback error">Enable JavaScript to save your contact profile and prepare autofill.</p></noscript>

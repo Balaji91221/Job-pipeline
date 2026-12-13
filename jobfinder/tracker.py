@@ -220,7 +220,8 @@ def add_discovered(conn, job_id):
     if job is None:
         raise KeyError(job_id)
     record = conn.execute(
-        "SELECT id FROM applications WHERE job_id=? ORDER BY id DESC LIMIT 1", (job_id,)
+        "SELECT id FROM applications WHERE job_id=? "
+        "ORDER BY (applied_at IS NOT NULL OR outcome!='prepared') DESC, id DESC LIMIT 1", (job_id,)
     ).fetchone()
     if record:
         return record["id"]
@@ -240,17 +241,33 @@ def add_discovered(conn, job_id):
     return app
 
 
+def _other_submission(conn, app):
+    """Another tailoring run can create a second draft for the same job."""
+    return conn.execute("""
+        SELECT 1 FROM applications
+        WHERE job_id=(SELECT job_id FROM applications WHERE id=?) AND id!=?
+          AND (applied_at IS NOT NULL OR outcome!='prepared') LIMIT 1
+    """, (app, app)).fetchone() is not None
+
+
 def record_sent(
     conn, app, *, at, channel, receipt="", source="prepared", uploaded=None, name="", posting=""
 ):
     r = row(conn, app)
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='application_email_receipts'").fetchone():
-        if conn.execute("SELECT 1 FROM application_email_receipts WHERE app=? AND state IN ('reserved','uncertain')", (app,)).fetchone():
+        if conn.execute("""
+            SELECT 1 FROM application_email_receipts WHERE state IN ('reserved','uncertain')
+              AND (app=? OR app IN (SELECT id FROM applications
+                                    WHERE job_id=(SELECT job_id FROM applications WHERE id=?)))
+            LIMIT 1
+        """, (app, app)).fetchone():
             raise ValueError("An email application is awaiting delivery confirmation. Check its delivery receipt in Application autofill.")
     if r["applied_at"] or r["outcome"] != "prepared":
         raise ValueError(
             "This record is already marked as sent. Its original details are preserved."
         )
+    if _other_submission(conn, app):
+        raise ValueError("A submission is already recorded for this job. Open the existing application.")
     at, receipt = iso_time(at), clean(receipt, "confirmation reference")
     if channel not in CHANNELS or source not in {"prepared", "upload", "none"}:
         raise ValueError("Choose a valid channel and resume source.")
