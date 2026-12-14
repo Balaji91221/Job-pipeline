@@ -135,11 +135,45 @@ Finish a phase, pass its gate, then start the next.
 | 4.2b | Prepare drafts for the best matches | **Done**: Parspec is the first choice, still open on 13 Dec. None approved, none sent |
 | 4.3 | Review draft, apply by hand, record it, restart, check the record | **Owner** + Claude |
 
+### Review fixes (14 Dec 2026)
+
+An independent review of `1da7b94` reported 10 failing checks. All 10 were reproduced with our own tests and now pass (`tests/test_review_findings.py`). The reviewer's own file, `test_roletrail_pilot.py`, was not supplied and still has to be run.
+
+| ID | Problem | Root cause | Fix |
+| --- | --- | --- | --- |
+| A | "8+ years" in a title, or a contract type field, still alerts | `alert_policy.py:13` repeats only part of the **For you** rules in `catalog.py` | One shared rule used by both |
+| B | An edited job, changed profile or old queue is sent without a full check | `monitor_state.py` rechecks title and location only, and a retry puts the job back unchecked | Save each full decision with the profile and snapshot it used. Send only if both are current |
+| C | A bad date field drops the description and alerts | `ats_boards.py:143` crashes on a number, `alert_policy.py` then guesses | Read the date safely. Hold anything unreadable |
+| D | New cities or titles leave old decisions in place | `priority_prepare.py` ignores profile changes, `watch.py` keeps `non_target` | Recheck jobs from the last 24 hours. Alert at most once |
+| E | An interrupted restore can leave Telegram on, or mix with existing data | `backup.py` copies straight into the target | Prepare in a staging folder, write preview first, undo on failure, refuse any private data |
+| F | A clock set back stops all checks, but the health signal still says OK | `outage.py` accepts future times, the next check stays in the future | Accept only past times. Repair impossible schedules |
+| G | A bad warning address breaks the settings screen | `monitor.py` reads it in the shared settings code | Check it only when the monitor starts |
+
+**Proposed while fixing. Owner to confirm:**
+
+- **Wider cities or titles:** a job first seen in the last 24 hours can alert once. Older jobs need **Recheck** in Search preferences.
+- **Health signal:** a board counts as current for 10 minutes or two intervals, whichever is longer. It was 30 minutes.
+- **No or shortened description:** the job can still alert, because For you also shows it. Unreadable data never alerts. Today 0 of 117 title matches on 8 boards are affected.
+
+**Not changed, with the reason:**
+
+- **Greenhouse requisition numbers:** the review asks to store them. 727 of 729 Stripe jobs share one, so the identity check would flag nearly all as conflicts. Needs a separate display-only field.
+- **Jobs no longer listed still appear in For you:** the monitor and the job list use separate databases. Needs a design choice together with PR #9.
+- **Catalog above 50,000 jobs:** would be slow again. Today it holds 14,509.
+- **`delivery: auto`** sends through Telegram once a bot is configured. This is older, documented behaviour. The local settings say `preview`.
+- **Health signal in preview:** a continuous preview still sends it when an address is set. This is intended.
+- **Broken links in a database:** backup and restore warn, and do not refuse. Refusing could block a real recovery.
+- **Status screen:** does not show the last health signal yet.
+- **Provider cooldowns:** a clock set back does not shorten them.
+- **Killed restore:** can leave a `.roletrail-restore-` folder behind. Preview is already on by then.
+
+**Rollback:** `git revert <sha>`. One new table, `monitor_decisions`, is ignored by older code.
+
 ## 5. Phase 1 fix: root cause and rollback
 
 - **Symptom:** a job marked "Remote, US residents only" sends a phone alert.
 - **Root cause:** `watch.py:268` decides "alert or not" from the **title only**. Location and experience rules run later, when the job is saved.
-- **Same gap in two more places:** restart check `monitor_state.py:70`, and the send step `monitor_state.py:128`, which has no check.
+- **Same gap in two more places:** the restart check and the send step in `monitor_state.py`. Both now need a full, current decision. See Review fixes.
 - **Also affected:** the older `python -m jobfinder.watch --send`, because it calls the same `_scan`.
 - **New rule:**
 
@@ -210,6 +244,9 @@ tools/install-monitor.sh install | status | uninstall
 | 13 Dec 2026 | 2.5 | 3 new tests failed before and pass after. Full suite 2,057 pass, 0 fail, 6 skipped |
 | 13 Dec 2026 | 3.7 | Real HTTPS signal accepted. Withheld when feeds are stale. Not yet tested with a real check-in service |
 | 13 Dec 2026 | 4.1, 4.2 | With a start date: eligible 7 to 10, to check 142 to 56 |
+| 14 Dec 2026 | Review fixes | 24 of 30 new checks failed before, 30 of 30 pass after. Full suite 2,099 pass, 0 fail, 6 skipped |
+| 14 Dec 2026 | Review fixes | Trial merge with PR #9 (`843d719`): no conflicts, 2,197 pass, 0 fail |
+| 14 Dec 2026 | Review fixes | 0 changed decisions across 14,509 real jobs. Live check held back a new London role |
 
 **Older tests changed on purpose:**
 
@@ -218,4 +255,4 @@ tools/install-monitor.sh install | status | uninstall
 - `conftest.py`: the suite no longer reads the owner's `.env`, `jobfinder.yml` or saved preferences.
 - `test_monitor_guardrails.py`: expected an alert for a job with no location. It now waits for review.
 
-**Known limit:** the last check before sending has no job description, only title and location. A rule found only in the description is applied at each poll (1–3 minutes).
+**Earlier limit, now fixed:** the last check before sending used only title and location. It now needs a full check of the latest snapshot.

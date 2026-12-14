@@ -49,6 +49,9 @@ def start(db, settings, now):
         CREATE TABLE IF NOT EXISTS monitor_retries(
           board TEXT, ident TEXT, due INTEGER NOT NULL, attempts INTEGER NOT NULL,
           PRIMARY KEY(board,ident));
+        CREATE TABLE IF NOT EXISTS monitor_decisions(
+          board TEXT, ident TEXT, checked INTEGER NOT NULL, basis TEXT NOT NULL,
+          PRIMARY KEY(board,ident));
         CREATE INDEX IF NOT EXISTS monitor_queue ON priority_posts(state,live,first_seen);
     """)
     with db:
@@ -63,23 +66,16 @@ def start(db, settings, now):
         # before the first send and leave unrelated standalone watch boards alone.
         pending = db.execute("SELECT * FROM priority_posts WHERE state IN ('ready','undated')").fetchall()
         if pending:
-            enabled = {source.board: source.company for source in settings.sources}
-            broad = settings.scope == "bengaluru_tech"
-            profile = None if broad else load_profile()
+            enabled = {source.board for source in settings.sources}
             preferences, _ = watch.search_settings(watch.search_preferences_path())
             for post in pending:
                 if post["board"] not in enabled:
                     continue
                 match = (changes.bengaluru_tech(post["title"], post["location"])
-                         if broad else watch._target(post["title"], preferences))
+                         if settings.scope == "bengaluru_tech" else watch._target(post["title"], preferences))
                 if not match:
                     db.execute("UPDATE priority_posts SET state='non_target' WHERE board=? AND ident=?",
                                (post["board"], post["ident"]))
-                elif not broad and not alert_policy.allows(
-                        alert_policy.from_row(post, enabled[post["board"]]), profile):
-                    # An older release may have queued this row unchecked. The next
-                    # poll restores it if the full description settles the location.
-                    _screen_out(db, post)
         if not settings.change_alerts or settings.delivery != "telegram":
             db.execute("UPDATE monitor_events SET status='superseded' WHERE status='pending'")
         db.execute("INSERT OR REPLACE INTO monitor_options VALUES(1,?,?,?,?)",
@@ -127,15 +123,32 @@ def _identity(row):
     return canonical_job_url(row["url"]) or row["board"] + "/" + ident
 
 
-def _screen_out(db, row):
-    db.execute("UPDATE priority_posts SET state='screened' WHERE board=? AND ident=?",
-               (row["board"], row["ident"]))
+def basis(profile):
+    """What a decision was based on. The broad city scope does not use a profile."""
+    return alert_policy.revision(profile) if profile else "bengaluru_tech"
 
 
-def _dispatch_profile(db):
+def record_decisions(db, board, qualified, checked, based_on):
+    """Replace this board's decisions in the same transaction as its snapshot."""
+    db.execute("DELETE FROM monitor_decisions WHERE board=?", (board,))
+    db.executemany("INSERT INTO monitor_decisions VALUES(?,?,?,?)",
+                   [(board, ident, checked, based_on) for ident in qualified])
+
+
+def _current_basis(db):
     """Preferences can change after a posting was queued. Read them at send time."""
     options = db.execute("SELECT scope FROM monitor_options WHERE id=1").fetchone()
-    return None if options and options["scope"] == "bengaluru_tech" else load_profile()
+    return basis(None if options and options["scope"] == "bengaluru_tech" else load_profile())
+
+
+def repair_clock(db, now):
+    """A clock set back leaves times in the future, which would pause every check."""
+    horizon = now + watch.DAY + 3600
+    with db:
+        db.execute("""UPDATE priority_boards SET next_poll=?
+                      WHERE next_poll>? OR (last_ok>? AND next_poll>?)""", (now, horizon, now+60, now))
+        db.execute("UPDATE monitor_retries SET due=? WHERE due>?", (now, horizon))
+        db.execute("UPDATE monitor_state SET send_after=? WHERE send_after>?", (now, horizon))
 
 
 def reserve(db, now):
@@ -145,20 +158,20 @@ def reserve(db, now):
         state = db.execute("SELECT * FROM monitor_state WHERE id=1").fetchone()
         if state["delivery"] != "telegram" or now < state["send_after"]:
             return None
-        rows = db.execute("""SELECT p.*,s.company FROM priority_posts p
+        rows = db.execute("""SELECT p.*,s.company,d.basis FROM priority_posts p
             JOIN monitor_sources s ON s.board=p.board AND s.enabled=1
             JOIN priority_boards b ON b.board=p.board
+            JOIN monitor_decisions d ON d.board=p.board AND d.ident=p.ident AND d.checked=b.last_ok
             LEFT JOIN monitor_retries t ON t.board=p.board AND t.ident=p.ident
             WHERE coalesce(t.due,0)<=? AND p.live=1 AND p.state IN ('ready','undated') AND p.first_seen>=?
               AND (p.deadline IS NULL OR p.deadline>?)
               AND (p.published IS NULL OR p.published BETWEEN ? AND ?)
               AND b.last_ok>=?-max(600,2*s.seconds)
             ORDER BY p.first_seen,p.board,p.ident""", (now, now-watch.DAY, now, now-watch.DAY, now, now)).fetchall()
-        profile = _dispatch_profile(db) if rows else None
-        for row in watch.priority_order(rows, True):
-            if profile and not alert_policy.still_allowed(row, row["company"], profile):
-                _screen_out(db, row)
-                continue
+        # Send only on a full check of the latest snapshot with today's preferences.
+        # Anything else stays queued until the next poll decides again.
+        current = _current_basis(db) if rows else None
+        for row in watch.priority_order([row for row in rows if row["basis"] == current], True):
             key = _identity(row)
             existing = db.execute("SELECT * FROM monitor_receipts WHERE identity=?", (key,)).fetchone()
             if existing:

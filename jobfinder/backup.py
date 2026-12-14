@@ -20,6 +20,8 @@ PRIVATE = ("private/**/*", "master/**/*", "output/**/*", "jds/**/*", "data/refer
            "data/*.local.json", "data/targets/*.local.json", "data/daily_state.json",
            "jobfinder.yml")
 MANIFEST = "manifest.json"
+SETTINGS = "private/monitor.json"
+STAGING = ".roletrail-restore-"
 NOT_INCLUDED = ("Not included: .env, saved account logins and the key for encrypted application "
                 "answers. Keep those separately, with any files stored outside this checkout.")
 
@@ -51,13 +53,15 @@ def _copy_database(source, target):
 
 
 def _files(root):
-    return sorted(path for path in root.rglob("*") if path.is_file() and path.name != MANIFEST)
+    return sorted(path for path in root.rglob("*") if path.is_file() and path != root / MANIFEST)
 
 
-def _private_files():
-    found = {path for pattern in PRIVATE for path in config.ROOT.glob(pattern)}
+def _private_files(root):
+    """Skip placeholders, links and login files, which must be kept separately."""
+    found = {path for pattern in PRIVATE for path in root.glob(pattern)}
     return sorted(path for path in found if path.is_file() and not path.is_symlink()
-                  and path.name not in (".gitkeep", ".DS_Store"))
+                  and path.name not in (".gitkeep", ".DS_Store", ".env")
+                  and not path.name.startswith(".env."))
 
 
 def create(destination: Path) -> Path:
@@ -79,12 +83,13 @@ def create(destination: Path) -> Path:
             (work / "data").mkdir()
             for name, path in databases.items():
                 _copy_database(path, work / "data" / name)
-            for path in _private_files():
+            for path in _private_files(config.ROOT):
                 copy = work / path.relative_to(config.ROOT)
                 copy.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, copy)
             manifest = {
                 "created": created.isoformat(timespec="seconds"),
+                "root": str(config.ROOT.resolve()),
                 "databases": {name: _inspect(work / "data" / name) for name in databases},
                 "files": {path.relative_to(work).as_posix(): _digest(path) for path in _files(work)},
             }
@@ -112,17 +117,35 @@ def verify(backup: Path) -> dict:
     return manifest
 
 
-def restore(backup: Path, target: Path) -> dict:
-    """Never replace live files. Alerts stay in preview until the owner changes them."""
-    backup, target = backup.expanduser().resolve(), target.expanduser().resolve()
-    manifest = verify(backup)
-    occupied = [name for name in manifest["files"] if (target / name).exists()]
-    if occupied:
-        raise ValueError(f"{target} already has {occupied[0]}. Restore into a fresh checkout or folder.")
+def _occupied(target):
+    """Any private file or database, including SQLite side files, in the target."""
+    found = [path.relative_to(target).as_posix() for path in _private_files(target)]
+    return found + [path.relative_to(target).as_posix() for path in target.glob("data/*.db*")]
+
+
+def _move_saved_paths(database, old_root, new_root):
+    """Prepared files are stored with absolute paths. Point them at the new folder."""
+    with closing(sqlite3.connect(database)) as db, db:
+        for column in ("pdf_path", "tex_path"):
+            for ident, value in db.execute(
+                    f"SELECT id,{column} FROM applications WHERE {column}!=''").fetchall():
+                path = Path(value)
+                if path.is_relative_to(old_root):
+                    db.execute(f"UPDATE applications SET {column}=? WHERE id=?",
+                               (str(new_root / path.relative_to(old_root)), ident))
+
+
+def _stage(backup, staging, target, manifest):
+    """Build and check the complete result before the target changes."""
     for name in manifest["files"]:
-        (target / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(backup / name, target / name)
-    settings = target / "private" / "monitor.json"
+        (staging / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(backup / name, staging / name)
+    for name, recorded in manifest["databases"].items():
+        if _inspect(staging / "data" / name) != recorded:
+            raise ValueError(f"Restored {name} does not match the backup.")
+    if "jobfinder.db" in manifest["databases"] and manifest.get("root"):
+        _move_saved_paths(staging / "data" / "jobfinder.db", Path(manifest["root"]), target)
+    settings = staging / SETTINGS
     try:
         options = json.loads(settings.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -131,9 +154,34 @@ def restore(backup: Path, target: Path) -> dict:
         options = {}
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps({**options, "delivery": "preview"}, indent=2), encoding="utf-8")
-    for name, recorded in manifest["databases"].items():
-        if _inspect(target / "data" / name) != recorded:
-            raise ValueError(f"Restored {name} does not match the backup.")
+
+
+def restore(backup: Path, target: Path) -> dict:
+    """Never replace private files. Alerts stay in preview until the owner changes them.
+
+    The preview setting moves first and the databases last. An interruption at
+    any point therefore leaves no pending alert that could be sent.
+    """
+    backup, target = backup.expanduser().resolve(), target.expanduser().resolve()
+    manifest = verify(backup)
+    if occupied := _occupied(target):
+        raise ValueError(f"{target} already has {occupied[0]}. Restore into a fresh checkout or folder.")
+    target.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=STAGING, dir=target))
+    moved = []
+    try:
+        _stage(backup, staging, target, manifest)
+        names = [path.relative_to(staging).as_posix() for path in staging.rglob("*") if path.is_file()]
+        for name in sorted(names, key=lambda name: (name != SETTINGS, name.endswith(".db"), name)):
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging / name, target / name)
+            moved.append(target / name)
+    except BaseException:
+        for path in reversed(moved):  # Databases first, the preview setting last.
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return manifest
 
 
@@ -141,6 +189,8 @@ def _summary(manifest):
     for name, info in manifest["databases"].items():
         print(f"  {name}: {len(info['rows'])} tables, {sum(info['rows'].values())} rows, "
               f"{info['broken_links']} broken links")
+        if info["broken_links"]:
+            print(f"  Warning: {name} had broken links when it was saved. Check its records after a restore.")
 
 
 def main(argv=None):

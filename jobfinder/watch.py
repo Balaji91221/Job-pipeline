@@ -218,7 +218,7 @@ def alert_text(row, board, company, evidence):
 def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evidence,
           *, prefer_india=False, include_delayed=False, observe_only=False,
           cooldown_key=None, observation_clock=None, target=None, on_snapshot=None,
-          screen=None):
+          screen=None, on_decisions=None):
     preferences, _ = search_settings(search_preferences_path())
     platform = cooldown_key or board.partition(":")[0]
     # Persist the claim before I/O, so overlapping scheduler invocations skip.
@@ -285,6 +285,7 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
         pending = {r["ident"]: r for r in db.execute("""
             SELECT ident,title,location,first_seen,published,state FROM priority_posts
             WHERE board=? AND state IN ('ready','undated','non_target','screened')""", (board,))}
+        qualified = []
         for ident, (title, loc, url, pub, end) in rows.items():
             live = int(end is None or end > now)
             prior = pending.get(ident)
@@ -302,9 +303,6 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
                 state = "held"
             elif pub is not None and not floor <= pub <= now:
                 state = "backfill"
-            elif (prior and prior["state"] == "non_target" and prior["title"] == title
-                  and (not target or prior["location"] == loc)):
-                state = "non_target"
             elif not match(title, loc):
                 state = "non_target"
             elif screened(ident, rows[ident]):
@@ -313,6 +311,7 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
                 state = "screened"
             else:
                 state = "undated" if pub is None else "ready"
+                qualified.append(ident)
             db.execute(
                 """INSERT INTO priority_posts VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(board,ident) DO UPDATE SET title=excluded.title,
@@ -324,6 +323,8 @@ def _scan(db, board, company, now, interval, fetch, send, undated, deliver, evid
                     ELSE priority_posts.state END""",
                 (board, ident, title, loc, url, now, pub, end, live, state),
             )
+        if on_decisions:
+            on_decisions(db, board, qualified, now)
         # A disappeared or expired ID cannot return as a fresh alert later.
         db.execute(
             """UPDATE priority_posts SET state='held' WHERE board=? AND

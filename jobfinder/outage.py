@@ -31,10 +31,11 @@ def feeds_current(db, now) -> bool:
     """At least half of the enabled boards succeeded within their usual window.
 
     One broken employer board must not raise an outage. A lost network must.
+    A success dated in the future proves nothing about the present.
     """
     rows = db.execute("""SELECT s.seconds, b.last_ok FROM monitor_sources s
         LEFT JOIN priority_boards b ON b.board=s.board WHERE s.enabled=1""").fetchall()
-    current = sum(last is not None and now - last <= max(1800, 2 * seconds) for seconds, last in rows)
+    current = sum(last is not None and 0 <= now - last <= max(600, 2 * seconds) for seconds, last in rows)
     return bool(rows) and 2 * current >= len(rows)
 
 

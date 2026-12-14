@@ -66,7 +66,7 @@ A stopped computer cannot report its own failure. Use a check-in service that wa
 3. Run `python -m jobfinder.monitor test-outage`, then restart the monitor.
 4. Stop the monitor once and confirm that the warning reaches you.
 
-The monitor signals every 5 minutes, in preview too. It stays silent when more than half of the boards have no recent success, so a lost network also raises the warning. A board counts as recent for 30 minutes or two intervals, whichever is longer. The request has no job or personal data. The service sees your network address and the time. A laptop that sleeps will raise a warning each time.
+The monitor signals every 5 minutes, in preview too. It stays silent when more than half of the boards have no recent success, so a lost network also raises the warning. A board counts as recent for 10 minutes or two intervals, whichever is longer. The request has no job or personal data. The service sees your network address and the time. A laptop that sleeps will raise a warning each time.
 
 ## Back up and restore
 
@@ -78,7 +78,7 @@ python -m jobfinder.backup verify BACKUP_FOLDER
 python -m jobfinder.backup restore BACKUP_FOLDER --into NEW_CHECKOUT
 ```
 
-Restore never replaces existing data and switches Telegram to preview. Backups hold your databases, résumés, job descriptions, referrals and settings without encryption, so keep them on an encrypted disk. They leave out `.env`, saved account logins and the key for encrypted application answers. Keep those separately.
+Restore refuses a folder that already has private data. It prepares everything first, switches Telegram to preview and undoes a failed attempt. Backups hold your databases, résumés, job descriptions, referrals and settings without encryption, so keep them on an encrypted disk. They leave out `.env`, saved account logins and the key for encrypted application answers. Keep those separately.
 
 ## Optional background work
 

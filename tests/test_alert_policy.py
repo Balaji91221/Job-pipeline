@@ -156,7 +156,9 @@ def test_changed_preferences_are_rechecked_just_before_dispatch(db, start, sent)
     observe(start, posting(1, start))
     observe(start + 60, posting(2, start + 60))
     preferences(target_titles=["Software Engineer"], locations=["Berlin"])
-    assert deliver(db, start + 62) is None and not sent
+    assert deliver(db, start + 62) is None
+    observe(start + 120, posting(2, start + 60))
+    assert deliver(db, start + 122) is None and not sent
     assert row_state(db, 2) == "screened"
 
 
@@ -167,14 +169,14 @@ def test_dispatch_keeps_a_job_whose_description_settled_the_location(db, start, 
     assert deliver(db, start + 62) == "accepted"
 
 
-def test_restart_holds_an_unclear_location_until_the_next_complete_poll(db, start, sent):
+def test_restart_keeps_a_decision_made_with_the_full_description(db, start, sent):
     remote = posting(2, start + 60, "Remote", "Candidates must reside in India. " + JD)
     observe(start, posting(1, start))
     observe(start + 60, remote)
     state.start(db, CFG, start + 61)
-    assert deliver(db, start + 62) is None
+    assert deliver(db, start + 62) == "accepted"
     observe(start + 120, remote)
-    assert deliver(db, start + 122) == "accepted" and len(sent) == 1
+    assert deliver(db, start + 122) is None and len(sent) == 1
 
 
 def test_restart_withdraws_restricted_jobs_queued_by_an_older_release(db, start, sent):
@@ -183,6 +185,9 @@ def test_restart_withdraws_restricted_jobs_queued_by_an_older_release(db, start,
     with db:
         db.execute("UPDATE priority_posts SET state='ready' WHERE ident='id:2'")
     state.start(db, CFG, start + 61)
+    assert deliver(db, start + 62) is None
+    observe(start + 120, posting(2, start + 60, "Remote, US residents only"))
+    assert deliver(db, start + 122) is None and not sent
     assert row_state(db, 2) == "screened"
 
 

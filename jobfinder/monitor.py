@@ -69,7 +69,8 @@ def load_settings(directory: Path | None = None, *, preview=False):
         options = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     except (OSError, ValueError):
         raise ValueError("Check the JSON in private/monitor.json.") from None
-    return settings_from_options(directory, options, preview=preview)
+    settings = settings_from_options(directory, options, preview=preview)
+    return replace(settings, outage=bool(outage.address()))
 
 
 def settings_from_options(directory, options, *, preview=False):
@@ -105,7 +106,7 @@ def settings_from_options(directory, options, *, preview=False):
         raise ValueError("Telegram is required. Set the personal bot and chat ID in .env.")
     else:
         delivery = "preview"
-    return Settings(tuple(sources), delivery, prepare, scope, alerts, outage=bool(outage.address()))
+    return Settings(tuple(sources), delivery, prepare, scope, alerts)
 
 
 def _fetch(source, raw):
@@ -168,8 +169,11 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
         changes.observe(db, board, rows, now, baseline, match, raw, notify)
 
     # The city-wide scope is a labelled title filter with no eligibility claim.
-    screen = (None if scope == "bengaluru_tech" else
-              alert_policy.for_snapshot(source.board, source.company, raw, load_profile()))
+    profile = None if scope == "bengaluru_tech" else load_profile()
+    screen = alert_policy.for_snapshot(source.board, source.company, raw, profile) if profile else None
+
+    def decided(db, board, qualified, now):
+        state.record_decisions(db, board, qualified, now, state.basis(profile))
 
     with closing(state.connect()) as db:
         try:
@@ -177,7 +181,7 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
                         read, False, True, None, {}, include_delayed=True,
                         observe_only=True, cooldown_key=source.platform, observation_clock=clock,
                         target=changes.bengaluru_tech if scope == "bengaluru_tech" else None,
-                        on_snapshot=snapshot, screen=screen)
+                        on_snapshot=snapshot, screen=screen, on_decisions=decided)
         except watch.WatchError:
             now = int(clock())
             state.record_failure(db, source, now, limited)
@@ -258,6 +262,7 @@ def run(settings, *, once=False, stop=None):
                 while not stop.is_set():
                     now = int(time.time())
                     if now - last_beat >= 10 or last_beat > now:
+                        state.repair_clock(db, now)
                         state.beat(db, now)
                         last_beat = now
                     for name, next_tick in services.items():
