@@ -49,6 +49,9 @@ def start(db, settings, now):
         CREATE TABLE IF NOT EXISTS monitor_retries(
           board TEXT, ident TEXT, due INTEGER NOT NULL, attempts INTEGER NOT NULL,
           PRIMARY KEY(board,ident));
+        CREATE TABLE IF NOT EXISTS monitor_signal(
+          id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER, attempted INTEGER, result TEXT,
+          accepted INTEGER);
         CREATE TABLE IF NOT EXISTS monitor_decisions(
           board TEXT, ident TEXT, checked INTEGER NOT NULL, basis TEXT NOT NULL,
           PRIMARY KEY(board,ident));
@@ -80,6 +83,8 @@ def start(db, settings, now):
             db.execute("UPDATE monitor_events SET status='superseded' WHERE status='pending'")
         db.execute("INSERT OR REPLACE INTO monitor_options VALUES(1,?,?,?,?)",
                    (settings.scope, settings.change_alerts, settings.collection, settings.applications))
+        db.execute("""INSERT INTO monitor_signal(id,enabled) VALUES(1,?)
+                      ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled""", (settings.outage,))
         db.execute("UPDATE monitor_sources SET enabled=0")
         for source in settings.sources:
             db.execute("""INSERT INTO monitor_sources(board,company,platform,seconds,enabled)
@@ -139,6 +144,13 @@ def _current_basis(db):
     """Preferences can change after a posting was queued. Read them at send time."""
     options = db.execute("SELECT scope FROM monitor_options WHERE id=1").fetchone()
     return basis(None if options and options["scope"] == "bengaluru_tech" else load_profile())
+
+
+def record_signal(db, now, result):
+    with db:
+        db.execute("UPDATE monitor_signal SET attempted=?,result=? WHERE id=1", (now, result))
+        if result == "sent":
+            db.execute("UPDATE monitor_signal SET accepted=? WHERE id=1", (now,))
 
 
 def repair_clock(db, now):
@@ -285,7 +297,8 @@ def _review_links(db, rows):
 def status_report():
     now = int(time.time())
     report = dict(checked_at=now, heartbeat=None, state="not_started", delivery="preview",
-                  prepare=False, master_available=False, sources=[], recent=[])
+                  prepare=False, master_available=False, sources=[], recent=[],
+                  signal=dict(enabled=False, attempted=None, result=None, accepted=None))
     if config.hosted() or not watch.STATE.is_file():
         return report
     with closing(sqlite3.connect(watch.STATE.resolve().as_uri()+"?mode=ro", uri=True)) as db:
@@ -310,6 +323,10 @@ def status_report():
                 SELECT e.*,s.company FROM monitor_events e
                 JOIN monitor_sources s ON s.board=e.board AND s.enabled=1
                 ORDER BY e.id DESC LIMIT 30""")]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='monitor_signal'").fetchone():
+            signal = db.execute("SELECT enabled,attempted,result,accepted FROM monitor_signal").fetchone()
+            if signal:
+                report["signal"] = dict(signal, enabled=bool(signal["enabled"]))
         due = due_times(db)
         for item in db.execute("""SELECT s.*, b.last_ok, coalesce(sum(p.live),0) AS live,
               count(CASE WHEN p.state IN ('ready','undated') AND p.live=1

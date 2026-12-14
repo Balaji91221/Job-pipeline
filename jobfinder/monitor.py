@@ -14,7 +14,8 @@ import time
 from urllib.parse import urlsplit
 
 from . import (alert_policy, config, connector_vault, market, monitor_changes as changes, monitor_delivery, monitor_state as state,
-               outage, priority_prepare, provider_setup_service, watch)
+               outage, priority_prepare, provider_setup_service, store, watch)
+from .discover.base import employer_identity
 from .monitor_state import status_report
 from .profile import load_profile
 
@@ -155,12 +156,14 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
     raw = {}
     attempted = False
     limited = False
+    rows = {}
 
     def read(_):
-        nonlocal attempted, limited
+        nonlocal attempted, limited, rows
         attempted = True
         try:
-            return (fetch or _fetch)(source, raw)
+            rows = (fetch or _fetch)(source, raw)
+            return rows
         except watch.Limited:
             limited = True
             raise
@@ -191,7 +194,24 @@ def poll(source, prepare, *, fetch=None, clock=time.time, scope="profile", notif
         with db:
             db.execute("""UPDATE monitor_sources SET failures=0,last_error=''
                           WHERE board=?""", (source.board,))
+            checked = db.execute("SELECT last_ok FROM priority_boards WHERE board=?",
+                                 (source.board,)).fetchone()[0]
+        _sync_saved_jobs(source.board, rows, checked)
         return Observation(raw if prepare else None, int(clock()))
+
+
+def _sync_saved_jobs(board, rows, checked):
+    """Mark saved jobs that this complete check no longer lists."""
+    if not config.DB_PATH.is_file():
+        return
+    live = {employer_identity(board, row[2], ident[3:] if ident.startswith("id:") else "")
+            for ident, row in rows.items()}
+    try:
+        with store.session() as jobs:
+            store.sync_listings(jobs, board, live, checked)
+    except sqlite3.Error:
+        # The next complete check repeats the comparison. Alerts must not wait.
+        print(f"{board} saved jobs were busy. Their listing status updates on the next check.", flush=True)
 
 
 def prepare_observation(source, observation):

@@ -59,6 +59,10 @@ def tick() -> str:
     if not url:
         return "off"
     with closing(monitor_state.connect()) as db:
-        if not feeds_current(db, int(time.time())):
-            return "withheld"
-    return "sent" if signal(url) else "failed"
+        now = int(time.time())
+        if not feeds_current(db, now):
+            result = "withheld"
+        else:
+            result = "sent" if signal(url) else "failed"
+        monitor_state.record_signal(db, now, result)
+    return result

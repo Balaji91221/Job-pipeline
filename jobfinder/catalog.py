@@ -116,9 +116,9 @@ _SOURCE_LABELS = {
 _STATUS_LABELS = {
     "applied": "Already applied",
     "captured": "Captured · check availability", "closed": "Closed", "expired": "Expired",
-    "archived": "Archived", "withdrawn": "Withdrawn", "imported": "Imported · check employer",
+    "delisted": "No longer listed · confirm with the employer", "archived": "Archived", "withdrawn": "Withdrawn", "imported": "Imported · check employer",
 }
-_INACTIVE = {"closed", "expired", "archived", "withdrawn"}
+_INACTIVE = {"closed", "expired", "archived", "withdrawn", "delisted"}
 _SAFE_ID = re.compile(r"[a-zA-Z0-9_:-]{1,160}\Z")
 # Keep this above the number of stored jobs. Each request reads every job in
 # order, so a smaller cache evicts each entry just before it is needed again.
@@ -205,6 +205,8 @@ def _work_mode(row):
 def _status(row, now):
     if row.get("status") in _INACTIVE:
         return row["status"]
+    if row.get("delisted_at"):
+        return "delisted"
     expiry = row.get("source_expires_at")
     if isinstance(expiry, (float, int)) and expiry <= now:
         return "expired"
@@ -312,6 +314,7 @@ def _raw_rows(conn, company=None):
             if capture["source"] == job["source"]:
                 job["req_id"] = job.get("req_id") or capture["req_id"]
                 job["employment_type"] = capture["employment_type"]
+                job["requisition_id"] = job["requisition_id"] or capture["requisition_id"]
             job["first_seen"] = min(job["first_seen"], capture["first_seen"])
             job["last_seen"] = max(job["last_seen"], capture["last_seen"])
         job["catalog_id"] = _catalog_id(fp)
@@ -463,6 +466,7 @@ def _presentation(row):
         "workbench_url": f"/workbench?job_id={job_id}#tailor" if job_id else "",
         "review_status": row.get("review_status", ""), "eligibility_review": row.get("eligibility_review", ""),
         "employment_type": row.get("employment_type") or "", "posting_id": row.get("req_id") or "",
+        "requisition_id": row.get("requisition_id") or "",
     }
 
 

@@ -155,15 +155,18 @@ An independent review of `1da7b94` reported 10 failing checks. All 10 were repro
 - **Health signal:** a board counts as current for 10 minutes or two intervals, whichever is longer. It was 30 minutes.
 - **No or shortened description:** the job can still alert, because For you also shows it. Unreadable data never alerts. Today 0 of 117 title matches on 8 boards are affected.
 
+**Second round, 14 Dec 2026** (`tests/test_listing_status.py`):
+
+- **Closed jobs:** two complete checks of the employer's board must miss a job. Then it leaves For you, digests and drafts, shows as "No longer listed" in All jobs, and its draft cannot be approved. The draft and approved files stay. It returns by itself if the job is listed again. Works only for boards the monitor checks.
+- **Status screen:** shows the last outside signal next to the heartbeat.
+- **Requisition number:** saved for display only. Stripe publishes the text "See Opening ID" for 728 jobs, which is dropped. It never identifies or merges jobs.
+
 **Not changed, with the reason:**
 
-- **Greenhouse requisition numbers:** the review asks to store them. 727 of 729 Stripe jobs share one, so the identity check would flag nearly all as conflicts. Needs a separate display-only field.
-- **Jobs no longer listed still appear in For you:** the monitor and the job list use separate databases. Needs a design choice together with PR #9.
 - **Catalog above 50,000 jobs:** would be slow again. Today it holds 14,509.
 - **`delivery: auto`** sends through Telegram once a bot is configured. This is older, documented behaviour. The local settings say `preview`.
 - **Health signal in preview:** a continuous preview still sends it when an address is set. This is intended.
 - **Broken links in a database:** backup and restore warn, and do not refuse. Refusing could block a real recovery.
-- **Status screen:** does not show the last health signal yet.
 - **Provider cooldowns:** a clock set back does not shorten them.
 - **Killed restore:** can leave a `.roletrail-restore-` folder behind. Preview is already on by then.
 
@@ -247,6 +250,9 @@ tools/install-monitor.sh install | status | uninstall
 | 14 Dec 2026 | Review fixes | 24 of 30 new checks failed before, 30 of 30 pass after. Full suite 2,099 pass, 0 fail, 6 skipped |
 | 14 Dec 2026 | Review fixes | Trial merge with PR #9 (`843d719`): no conflicts, 2,197 pass, 0 fail |
 | 14 Dec 2026 | Review fixes | 0 changed decisions across 14,509 real jobs. Live check held back a new London role |
+| 14 Dec 2026 | Closed jobs | Checked against 92 live boards on a copy: 11,771 saved jobs, 166 gone, 0 good matches affected. 6 of 8 sampled pages are clearly closed, 2 do not say |
+| 14 Dec 2026 | Second round | 10 of 13 new tests failed before, 13 pass after. Full suite 2,112 pass, 0 fail. Trial merge with PR #9: no conflicts, 0 fail |
+| 14 Dec 2026 | CI | `df3aadb` passed |
 
 **Older tests changed on purpose:**
 
